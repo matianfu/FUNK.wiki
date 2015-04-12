@@ -215,3 +215,89 @@ public:
 
 由于该函数是直接可以再次调用无须跳转的，所以没有跳转或保存执行位置的语句；因为它没有调用其他FUNK函数，所以也没有DoCall宏；就是普通的C/C++代码，区别只有返回时不是return 0, return 1，而是return Yield(), return Exit()。
 
+第二个例子，还是前面的Sum函数代码：
+
+
+```CPP
+class Sum: public Co
+{
+  Co* co;
+  int sum;
+public:
+  Co* Do(int a, int b, int c, int * ret)
+  {
+    if (state == RESET)
+    {
+      co = 0;
+      sum = 0;
+      return Yield();
+    }
+
+    if (EP) goto *EP;
+
+    DoCall(co, Adder, a, b, &sum);
+    DoCall(co, Adder, sum, c, ret);
+
+    return Exit();
+  }
+};
+```
+
+Sum函数调用了DoCall，所以它需要在成员里有一个Co类指针co；EP是Co基类的成员，是保存的执行位置，用Goto跳转；没有其他的要求了；和真正的线程或者Coroutine代码相比：
+
+1. 多写了一个类结构；
+2. 把需要持久性的变量放到类里去而不是函数里；
+3. 有一段初始化的if block；
+4. 需要写一行goto语句；
+5. 使用Yield()和Exit()返回；
+6. 使用DoCall宏；
+
+大部分都符合C++设计；代码看起来没有什么怪异的地方；流程简单，逻辑连续，不象状态机或者事件驱动一样支离破碎；这就是Funk提供的。
+
+# Co类
+
+这个类非常简单；EP变量是调用时的跳转地址；state记录了这个FUNK函数的状态，仿照Lua的非对称Coroutine设计，提供了RESET，RUNNING，和DEAD三个状态；对象刚刚被创建时是RESET状态；RUNNING结束或者初始化失败是DEAD状态，RUNNING状态意味着它被Blocking，需要继续调用。目前就这么原始，还没有考虑外部调度器或者实现真正的Coroutine怎么做。Anyway，它工作了，解决了一个实际问题，形式上还算简洁，至少是可用的。
+
+```CPP
+class Co
+{
+public:
+
+  /**
+   * RESET:   not initialized
+   * RUNNING: can be called
+   * DEAD:    finished, either initialization fail, or function returned,
+   *          success or failed.
+   */
+  enum State
+  {
+    RESET = 0, RUNNING, DEAD,
+  };
+
+  void* EP;
+  State state;
+
+  Co() :
+      EP(0), state(RESET)
+  {
+  }
+
+  /**
+   * return 0 for "BUSY"
+   */
+  Co* Yield()
+  {
+    state = RUNNING;
+    return 0;
+  }
+
+  /**
+   * return this for exit or init failure.
+   */
+  Co* Exit()
+  {
+    state = DEAD;
+    return this;
+  }
+};
+```
