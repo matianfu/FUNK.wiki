@@ -10,7 +10,9 @@ FUNK函数的外部运行假定如下：
 
 2 FUNK函数没有统一的函数原型，但有统一的形式：
 
-`Co* Do(int a, int b, int c, int * ret)`
+```CPP
+Co* Do(int a, int b, int c, int * ret)
+```
 
 FUNK函数的方法名必须是Do；不同的FUNK函数通过类名区分，不通过函数名区分；返回值必须是Co类指针；实际返回值只能是两种，空指针，或这个FUNK函数对象自己的指针。Co类是所有FUNK函数的基类，所有FUNK函数都从Co类继承。
 
