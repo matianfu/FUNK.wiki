@@ -32,7 +32,8 @@ FUNK函数的方法名必须是Do；不同的FUNK函数通过类名区分，不�
 
 如果是在状态机或者事件驱动模式下，和传统代码不会有什么分别；以为异步调用必然会被分割成初始化和等待两个状态：
 
-```void task2()
+```
+void task2()
 {
   static int state = 0;
   static Sum * s;
@@ -61,4 +62,5 @@ FUNK函数的方法名必须是Do；不同的FUNK函数通过类名区分，不�
   default:
     break;
   }
-}```
+}
+```
