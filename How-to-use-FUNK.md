@@ -145,7 +145,7 @@ DoCall宏的完整展开比前面看到的代码要复杂，效率也低些，�
                                 } while (0)
 ```
 
-DoCall宏内利用__LINE__预定义宏自动生成了唯一Label名；CONCAT宏强制预编译器展开两次，否则只能得到ENTRY__LINE__，而不是ENTRY158这样的Label。
+DoCall宏内利用`__LINE__`预定义宏自动生成了唯一Label名；CONCAT宏强制预编译器展开两次，否则只能得到`ENTRY__LINE__`，而不是`ENTRY158`这样的Label。
 
 一段实例代码如下：
 
@@ -165,5 +165,53 @@ DoCall宏内利用__LINE__预定义宏自动生成了唯一Label名；CONCAT宏�
 
 # 实现
 
+为一个有态Function建模包含三个要素：
 
+1. 需要一个持久结构体保存状态；
+2. 需要一个可以是任意接口形式的函数提供初始化参数；
+3. 需要一个方法可以反复调用，并约定一种返回结果表示RUNNING状态，或者用Coroutine的术语说，该函数调用了Yield返回。
+
+用C实现是可能的，需要写一个结构体和两个Function；用C++更为简洁一些；
+
+用C++实现也有两种选择，第一种是使用构造函数作为初始化参数设置，用一个无参数函数作为反复调用的函数，这个函数可以是Virtual的；
+
+仔细比较之后我采用了另一个设计决策，不使用Virtual方法也不使用构造函数传递参数，而是仅使用一个函数作为唯一调用函数；
+
+1. 一个函数在实现上比写两个函数要方便；
+2. Virtual函数效率问题；
+3. 合并两个函数会有一个副作用是反复调用时所有参数每次都可能产生栈操作，降低效率；对这个问题的解决办法是，最好把这个函数的定义写到Header文件的类结构中，让编译器把这个函数做inline处理；同时把类定义和函数定义写在一起也更为紧凑，毕竟我们要实现的是只有一个方法的类；
+
+这里给两个例子，第一个例子，全手工代码，没有使用DoCall宏；
+
+```CPP
+class Adder: public Co
+{
+
+  struct timespec start;
+  struct timespec now;
+
+public:
+  Co* Do(int a, int b, int *ret)
+  {
+    if (state == RESET)
+    {
+      clock_gettime(CLOCK_REALTIME_COARSE, &start);
+      return Yield();
+    }
+
+    clock_gettime(CLOCK_REALTIME_COARSE, &now);
+
+    if ((now.tv_sec - start.tv_sec) > 1)
+    {
+      *ret = a+b;
+      return Exit();
+    }
+    return Yield();
+  }
+};
+```
+
+在简洁性上，这是我能做到的最接近写一个简单C函数的形式了；Adder函数是一个用定时器制造Blocking的加法函数；第一次调用，保存时间之后即返回，调用了Co基类的Yield方法返回；该方法提供返回值和修改当前FUNK函数对象的状态；
+
+由于该函数是直接可以再次调用无须跳转的，所以没有跳转或保存执行位置的语句；因为它没有调用其他FUNK函数，所以也没有DoCall宏；就是普通的C/C++代码，区别只有返回时不是return 0, return 1，而是return Yield(), return Exit()。
 
