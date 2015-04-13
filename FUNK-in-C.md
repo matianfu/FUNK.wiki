@@ -48,7 +48,9 @@ Continuation* func_name(Continuation* co,...)
 4. FUNK函数返回自己的结构体指针，表示函数尚未完成，需要继续调用；
 5. FUNK函数返回NULL，表示函数完成，成功或者失败，包括首次调用可能的内存分配失败；失败原因和返回值由FUNK函数自己在参数列表中实现，FUNK函数框架不提供该定义；
 
-一个例子，`_add`函数，代码中没有使用宏定义简化代码形式；该函数没有调用其他FUNK函数；
+第一个例子
+
+`_add`函数，代码中没有使用宏定义简化代码形式；该函数没有调用其他FUNK函数；
 
 ```C
 typedef struct
@@ -115,9 +117,12 @@ Continuation* _add(Continuation* co, int a, int b, int * ret)
 ```C
 Continuation* add(Continuation* co, int a, int b, int * ret)
 {
-  HEAD_BEGIN(add_data, co)
-  // put mem error code here
-  HEAD_END
+  HEAD_BEGIN(add_data, co) // 这个宏的参数为 
+                           // 1 函数对应的结构体类型 
+                           // 2 第一个Continuation*类型的参数名称
+  // put mem error code here // 这里可以添加内存分配失败时的处理代码
+                             // 宏定义中有do {} while (0)保护这段代码
+  HEAD_END                 // 必须于HEAD_BEGIN配对使用
 
   // put first time init code here
   clock_gettime(CLOCK_REALTIME_COARSE, &this->start);
@@ -130,8 +135,8 @@ Continuation* add(Continuation* co, int a, int b, int * ret)
   {
     *ret = a + b;
     // put clean up code here if needed
-    EXIT;
+    EXIT; // 封装了内存回收和co.ep重置的代码；
   }
-  YIELD;
+  YIELD; 
 }
 ```
