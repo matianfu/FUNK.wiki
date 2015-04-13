@@ -5,7 +5,8 @@
 代码没有高级低级之分；所谓高级语言，或者底层开发；低级或底层的科学定义是：
 
 > 开发者需要关注越多和编程逻辑无关的事情，具体的说是你要了解越多你依赖的外部环境的实现，包括编译器、操作系统、库，你的编程工具越低级，你的编程工作越底层；
-> 仅此而已，和程序本身的功能逻辑无关（What to provide），但是和设计有关（How to provide），底层或依赖性是设计的一部分，但不是功能的一部分；理解这个What和How的区别对任何编程工作都是重要的，policy vs mechanism, interface vs implementation。
+
+仅此而已，和程序本身的功能逻辑无关（What to provide），但是和设计有关（How to provide），底层或依赖性是设计的一部分，但不是功能的一部分；理解这个What和How的区别对任何编程工作都是重要的，policy vs mechanism, interface vs implementation。
 
 上面说的是题外话，让我们来正视问题，尤其是对问题要有数学上或者计算科学上的定义；问题要易于理解；范围不大不小刚刚好；fit。
 
@@ -15,9 +16,9 @@ FUNK要解决的问题可以这样表述：
 
 语言假定是C/C++，不依赖第三方库；可以依赖编译器；运行的上下文是MCU领域常见的组合状态机或者消息/事件驱动框架；
 
-这里有态函数，之前一直用Blocking Function这个词来表述，但这个表述是不准确的；准确的说法是这个函数可以Yield；这是合作式多任务模型里的术语；Yield表示这个函数主动放弃CPU资源；但Yield之后函数的功能并未完成，还需要继续调用，直到函数Exit，是真正的结束。
+这里有态函数，之前一直用Blocking Function这个词来表述，但这个表述是不准确的；准确的说法是这个函数可以Yield；这是合作式多任务模型里的术语；Yield表示这个函数主动放弃CPU资源；但Yield之后函数的功能并未完成，还需要继续调用，直到函数Exit，是真正的功能结束（当然它可以永不结束）。
 
-除非你在讨论Generation、Coroutine、Continuation等流程控制方式，否则Yield这个词现在不流行了；但不意味着这个做法不流行，实际上无论在MCU领域最常见的组合状态机，还是消息事件驱动，本质上都是在Yield；他们的区别是：组合状态机是Polling逻辑（主动轮循），消息事件驱动是中断逻辑（被动响应）；
+除非你在讨论Generator、Coroutine、Continuation等流程控制方式，否则Yield这个词现在不流行了；但不意味着这个做法不流行，实际上无论在MCU领域最常见的组合状态机，还是消息事件驱动，本质上都是在Yield；他们的区别是：组合状态机是Polling逻辑（主动轮循），消息事件驱动是中断逻辑（被动响应）；
 
 组合状态机不需要额外的系统级Facility，但While Loop对功耗不友好，如果要友好需要有专门的Scheduler，显式启动和停止循环调用Task，但这样做就引入了系统级Facility；包括Compile Time和Run time。
 
@@ -95,6 +96,7 @@ Right？数学上Right；工程上，No。
 
 That's Why we need STATEFUL function，在顶层、粗粒度、不易修改的High Level状态机（state machine pattern，event handler unit，struct/function pointers, class/methods）和另一极端Pure Function，之间，做一个妥协，一个最细粒度的状态机层，便于变更整个行为状态机的Hierachy。
 
+这就是FUNK想做的。
 
 
 
