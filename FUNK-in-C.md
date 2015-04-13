@@ -143,4 +143,109 @@ Continuation* add(Continuation* co, int a, int b, int * ret)
 
 ### 第二个例子
 
-(not finished)
+```C
+typedef struct
+{
+  Continuation co;
+  Continuation* sub;  // 用于保存子FUNK函数结构体指针，必须是Persistent的；
+                      // 如果使用动态内存，无论调用多少个子FUNK函数，一个指针就够了
+                      // 但如果是静态分配，需要为每个子FUNK函数创建一个成员
+                      // 取决于设计需要
+  int sum;
+} _sum_data;
+
+Continuation * _sum(Continuation * co, int a, int b, int c, int * ret)
+{
+  _sum_data * this = (_sum_data *) co;
+  if (this == 0)
+  {
+    this = malloc(sizeof(_sum_data));
+    if (this == 0)
+    {
+      do
+      {
+        // put error code here
+      } while (0);
+      return 0;
+    }
+    memset(this, 0, sizeof(*this));
+    this->co.malloc = 1;
+  }
+  if (this->co.ep)
+    goto *this->co.ep;
+
+  // 这是调用子FUNK函数时遇到Yield返回时的处理，在this->co.ep中保存
+  // 当前代码执行位置。下次调用时可以跳转
+  ENTRY1: if ((this->sub = add(this->sub, a, b, &this->sum)))
+  {
+    this->co.ep = &&ENTRY1;
+    return (Continuation*) this;
+  }
+
+  // 同上
+  ENTRY2: if ((this->sub = add(this->sub, this->sum, c, ret)))
+  {
+    this->co.ep = &&ENTRY2;
+    return (Continuation*) this;
+  }
+
+  if (this->co.malloc)
+  {
+    free(this);
+  }
+  else
+  {
+    this->co.ep = 0;
+  }
+  return 0;
+}
+```
+
+同样的，如果使用FUNK宏这个函数形式也可以大大简化：
+
+```C
+Continuation * sum(Continuation * co, int a, int b, int c, int * ret)
+{
+  HEAD_BEGIN(sum_data, co)
+  // put mem error code here
+  HEAD_END
+  // put first time init code here
+  CALL_FUNK(sub, add, a, b, &this->sum);
+  CALL_FUNK(sub, add, this->sum, c, ret);
+
+  EXIT;
+}
+```
+
+### 用例
+
+这是动态分配内存的代码用例，只需临时声明一个Continuation指针初始化为0即可；sum和add都会自己创建结构体并在完成后销毁；
+
+```C
+  Continuation* co = 0;
+  while ((co = sum(co, 1, 2, 4, &ret)))
+  {
+    sleep(1);
+    printf("wake up\n");
+  }
+  printf("sum 1, 2, 4 is %d\n", ret);
+```
+
+这是静态分配FUNK函数对象的使用方法；在栈上分配也是类似的方式。
+
+```C
+add_data add_d;
+sum_data sum_d =
+{ .sub = (Continuation*) &add_d, };
+
+void main()
+{
+  /** Second example, use static FUNK object **/
+  while ((co = sum((Continuation*) &sum_d, 1, 3, 5, &ret)))
+  {
+    sleep(1);
+    printf("wake up\n");
+  }
+  printf("sum 1, 3, 5 is %d\n", ret);
+}
+```
