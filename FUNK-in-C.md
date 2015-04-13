@@ -1,4 +1,4 @@
-## Continuation结构
+### Continuation结构
 
 Continuation结构必须在每个FUNK函数结构体中内嵌且位于第一个成员位置；相当于所有FUNK函数的“基类”。
 
@@ -14,7 +14,7 @@ typedef struct
 } Continuation;
 ```
 
-## FUNK函数结构体
+### FUNK函数结构体
 
 每个FUNK函数需要定义一个对应的结构体，用于保存函数Yield之后需具有持久性的状态数据；
 
@@ -29,7 +29,7 @@ typedef struct
 } add_data;
 ```
 
-## FUNK函数形式：
+### FUNK函数形式：
 
 ```C
 Continuation* func_name(Continuation* co,...)
@@ -48,7 +48,7 @@ Continuation* func_name(Continuation* co,...)
 4. FUNK函数返回自己的结构体指针，表示函数尚未完成，需要继续调用；
 5. FUNK函数返回NULL，表示函数完成，成功或者失败，包括首次调用可能的内存分配失败；失败原因和返回值由FUNK函数自己在参数列表中实现，FUNK函数框架不提供该定义；
 
-第一个例子
+### 第一个例子
 
 `_add`函数，代码中没有使用宏定义简化代码形式；该函数没有调用其他FUNK函数；
 
