@@ -38,6 +38,7 @@ Continuation* func_name(Continuation* co,...)
 0. func_name是FUNK函数的名称；
 1. 返回类型必须为Continuation结构体指针；
 2. 第一个参数必须为Continuation结构体指针；
+3. FUNK函数体内部使用了this变量名，是FUNK函数结构体指针；不可以有其他同名变量；
 
 功能约定：
 
@@ -52,30 +53,71 @@ Continuation* func_name(Continuation* co,...)
 ```C
 typedef struct
 {
-  Continuation co;
+  Continuation co;  // **Continuation结构成员，名称必须为co**
   struct timespec start;
   struct timespec now;
 } _add_data;
 
 Continuation* _add(Continuation* co, int a, int b, int * ret)
 {
+  // 强制cast指针类型
   _add_data * this = (_add_data *) co;
 
   if (this == 0)
   {
+    // 如果指针为空，动态创建一个结构体
     this = malloc(sizeof(_add_data));
     if (this == 0)
     {
+      // 在这里书写内存分配的错误处理代码，例如设置*ret返回-1
       /* process mem error */
       /* for example: *ret = -1 */
       return 0;
     }
-    memset(this, 0, sizeof(*this));
-    this->co.malloc = 1;
+    memset(this, 0, sizeof(*this)); //重要，这可以设置this->co.ep为0
+    this->co.malloc = 1;  //重要，标记该结构体为动态分配的
   }
 
-  if (this->co.ep)
-    goto *this->co.ep;
+  // 这行代码首次调用会继续执行，因为this->co.ep估值为0，之后会跳转
+  if (this->co.ep) goto *this->co.ep;
+
+  // 在这里书写仅首次调用的代码
+  // put first time init code here
+  clock_gettime(CLOCK_REALTIME_COARSE, &this->start);
+
+  // 如果象这个例子一样，内部不调用其他FUNK函数，需要显式用代码强制下次函数进入时跳入下一行执行；
+  this->co.ep = &&INITED;
+
+  INITED: clock_gettime(CLOCK_REALTIME, &this->now);
+
+  if ((this->now.tv_sec - this->start.tv_sec) > 1)
+  {
+    *ret = a + b;
+    // put clean up code here if needed
+    // 函数即将退出，如果有其他需要Clean的工作，代码写在这里
+    if (this->co.malloc)
+    {
+      free(this); // 如果是malloc分配的内存，回收它
+    }
+    else
+    {
+      this->co.ep = 0; // 否则需要设置this->co.ep为0，该结构体之后可以重新使用；
+    }
+    return 0; // 返回0表示函数完成
+  }
+
+  return (Continuation*)this; // 返回指针表示Yield
+}
+```
+
+使用FUNK定义的宏可以大大简化上述代码，结果如下：
+
+```C
+Continuation* add(Continuation* co, int a, int b, int * ret)
+{
+  HEAD_BEGIN(add_data, co)
+  // put mem error code here
+  HEAD_END
 
   // put first time init code here
   clock_gettime(CLOCK_REALTIME_COARSE, &this->start);
@@ -88,18 +130,8 @@ Continuation* _add(Continuation* co, int a, int b, int * ret)
   {
     *ret = a + b;
     // put clean up code here if needed
-
-    if (this->co.malloc)
-    {
-      free(this);
-    }
-    else
-    {
-      this->co.ep = 0;
-    }
-    return 0;
+    EXIT;
   }
-
-  return (Continuation*)this;
+  YIELD;
 }
 ```
