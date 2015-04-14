@@ -1,28 +1,18 @@
 # 简介
 
-FUNK函数，或FUNK对象，是一个有态函数对象，运行于合作式多任务场景；
+FUNK函数，或FUNK对象，是一个有态函数，运行于合作式多任务场景；
 
-FUNK函数返回时返回Exit或者Yield两种状态，与常见的MCU编程模式相同；
+FUNK函数返回时返回Exit或者Yield两种状态；
 
-FUNK库提供了6个C Macro封装复杂代码；其中三个：
+FUNK库提供了4个C Macro封装复杂代码；其中VAR_BEGIN和VAR_END是结构性的，必须放在函数体的固定位置；
 
-1. VAR_BEGIN
-2. VAR_END
-3. INIT_BEGIN
+YIELD()和EXIT()是没有参数的C Function-like macro，形式上使其看起来象一个函数调用，强调其行为特性；
 
-用于写在FUNK函数的代码部分，分割代码流程；另外3个：
-
-1. YIELD
-2. EXIT
-3. CALL_FUNK
-
-用于简化Yield, Exit, 和在父FUNK函数内调用其他子FUNK函数；
-
-FUNK仅提供了一个结构体定义，`Continuation`，任何FUNK函数用于保存状态的数据结构体都必须在第一成员变量位置内嵌该结构体，相当于OO的继承概念；但书写代码时不需要显式书写这些代码，只需要使用上述的宏定义即可；
+FUNK仅提供了一个结构体定义，`Continuation`，任何FUNK函数用于保存状态的数据结构体都必须在第一成员变量位置内嵌该结构体，相当于OO的继承概念；但书写代码时无需显式书写这些代码和了解结构体内部变量含义，只需使用上述的宏定义即可；
 
 # 版本
 
-代码版本 0.05
+代码版本 0.06
 语言: C语言
 编译器：仅支持GCC
 
@@ -37,14 +27,20 @@ Continuation* func_name(Continuation* co,...)
 形式约定：
 
 0. func_name是FUNK函数的名称；
-1. 返回类型必须为Continuation结构体指针；
-2. 第一个参数必须为Continuation结构体指针，名字必须为co；
+1. 第一个参数必须为Continuation结构体指针，名字必须为co；
+2. 返回类型为Continuation结构体指针；
+
+返回空值（0）意味着该函数结束，返回非空值意味着该函数返回了Yield；返回值相当于这个函数的句柄，调用者必须在下一次调用时将该返回值作为函数的第一个参数送入；首次调用可以使用Continuation类型的空指针变量（而非NULL常数）；
 
 # FUNK函数实现的代码块
 
-FUNK函数只有上述一个调用接口，不需要在外部定义struct结构体；上述FUNK宏定义会自动在函数内创建一个外部不可见的结构体类型，且自动处理结构体创建、销毁的过程；开发者无须再写这部分代码；
+FUNK函数只有上述一个调用接口，不需要在函数体外部定义struct结构体；
 
-开发者需要按照FUNK约定的函数行为书写代码，推荐使用上述宏定义；
+VAR_BEGIN和VAR_END宏定义会自动在函数内创建一个外部不可见的struct类型，VAR_END宏和EXIT()宏会自动处理结构体创建和销毁的过程，respectively；开发者自己维护结构体指针生命周期；也不该主动访问结构体内内嵌的Continuation对象的内部状态，除非是Debug用。
+
+开发者需要按照FUNK约定的函数行为书写代码，推荐使用上述宏定义；也可以充分理解宏定义和FUNK函数的约定，写标准C代码，但会比较繁琐。
+
+this变量名在C里面是没有定义的，FUNK在函数体内部使用该变量名作为结构体指针。
 
 ```C
 Continuation* func_name(Continuation* co,...)
@@ -59,17 +55,44 @@ Continuation* func_name(Continuation* co,...)
     // 这里必须检查this指针，this指针为空意味着该函数的func结构体内存分配失败；
     // 此处代码必须调用EXIT返回，FUNK不提供同意的报告内存分配错误的机制，
     // 开发者自己通过参数传递的自己选择的内存错误返回值
-    EXIT; 
+    EXIT(); 
   }
-  // 这里的代码仅仅在第一次进入后运行
-  INIT_END
-  // 这里是每次都会运行的代码
   ...
+  ...
+  // 这里是代码部分，使用EXIT()退出，使用YIELD()交出CPU资源；
   ...
   ...
 }
 ```
 
+一个例子：
+```C
+Continuation* add(Continuation* co,
+    int a, int b, int * ret)
+{
+  VAR_BEGIN
+  struct timespec start;
+  struct timespec now;
+  VAR_END
+
+  if (!this) { *ret = 1; EXIT(); }
+
+  clock_gettime(CLOCK_REALTIME_COARSE, &this->start);
+
+  while(1)
+  {
+    clock_gettime(CLOCK_REALTIME, &this->now);
+    if ((this->now.tv_sec - this->start.tv_sec) > 1)
+    {
+      break;
+    }
+    YIELD();
+  }
+
+  *ret = a + b;
+  EXIT();
+}
+```
 
 
 功能约定：
