@@ -4,11 +4,17 @@ FUNK函数，或FUNK对象，是一个有态函数，运行于合作式多任务
 
 FUNK函数返回时返回Exit或者Yield两种状态；
 
-FUNK库提供了4个C Macro封装复杂代码；其中VAR_BEGIN和VAR_END是结构性的，必须放在函数体的固定位置；
+FUNK库提供了5个C Macro封装复杂代码；其中VAR_BEGIN和VAR_END是结构性的，必须放在函数体的固定位置；
 
 YIELD()和EXIT()是没有参数的C Function-like macro，形式上使其看起来象一个函数调用，强调其行为特性；
 
+CALL_FUNK()宏用于在父FUNK函数中调用子FUNK函数，使其形式上看起来友好一些；
+
 FUNK仅提供了一个结构体定义，`Continuation`，任何FUNK函数用于保存状态的数据结构体都必须在第一成员变量位置内嵌该结构体，相当于OO的继承概念；但书写代码时无需显式书写这些代码和了解结构体内部变量含义，只需使用上述的宏定义即可；
+
+# 版权
+
+Apache License
 
 # 版本
 
@@ -52,9 +58,9 @@ Continuation* func_name(Continuation* co,...)
   VAR_END
   // 这里书写第一次调用时的代码；
   if (!this) {
-    // 这里必须检查this指针，this指针为空意味着该函数的func结构体内存分配失败；
-    // 此处代码必须调用EXIT返回，FUNK不提供同意的报告内存分配错误的机制，
-    // 开发者自己通过参数传递的自己选择的内存错误返回值
+    // 这里必须检查this指针，this指针为空意味着在VA_END宏里使用malloc
+    // 分配func的数据结构体失败；开发者必须在这里调用EXIT()退出；
+    // FUNK不提供统一的报告内存分配错误的机制，开发者自己约定错误返回机制；
     EXIT(); 
   }
   ...
@@ -65,14 +71,24 @@ Continuation* func_name(Continuation* co,...)
 }
 ```
 
-一个例子：
+第一个例子：
+
+add是一个实现加法的FUNK函数；增加了一个等待超时的特性模拟Blocking Function；
+
+add函数需要两个变量，start用于首次调用时保存时间；now用于之后的每次重新调用时获取当前系统时间；start必须是persistent变量，所以放在VAR_BEGIN和VAR_END宏之间声明；now是可以分配在栈上的临时变量，可以放在VAR_BEGIN之前声明；
+
+如果不是寸土必争的节省内存，建议只把变量写在VAR_BEGIN和VAR_END之间，这样保证不会出错；
+
+注意Yield()和while()配合的写法；常见的状态机或消息事件驱动代码框架里，对应的Pattern是break/return与if配合使用；Yield()控制流程会稍稍改变程序员的思维习惯，但很快就会发现这个写法非常方便；
+
+声明在VAR_BEGIN之前的栈上的变量，可以直接写初始化语句，和通常的C Function一样；写在VAR_BEGIN和VAR_END之间的变量，实际上宏展开后是结构体的声明；所以不能直接写初始化或赋值语句；这些语句应该写在VAR_END之后；
+
 ```C
-Continuation* add(Continuation* co,
-    int a, int b, int * ret)
+Continuation* add(Continuation* co, int a, int b, int * ret)
 {
+  struct timespec now;
   VAR_BEGIN
   struct timespec start;
-  struct timespec now;
   VAR_END
 
   if (!this) { *ret = 1; EXIT(); }
@@ -88,257 +104,57 @@ Continuation* add(Continuation* co,
     }
     YIELD();
   }
-
   *ret = a + b;
   EXIT();
 }
 ```
 
+第二个例子
 
-功能约定：
+sum函数，这个函数是计算3个整数的和；
 
-1. 第一次调用；如果co为NULL；则FUNK函数应该malloc一个函数需要使用的结构体；且在函数完成时销毁；（由宏自动完成）
-2. 在任何时候如果co不为NULL；它都是FUNK函数的结构体指针，调用者负责保证这一点；FUNK函数需自己cast指针类型使用；（由宏自动完成）
-4. FUNK函数返回自己的结构体指针，表示函数尚未完成，需要继续调用；
-5. FUNK函数返回NULL，表示函数完成，成功或者失败，包括首次调用可能的内存分配失败；失败原因和返回值由FUNK函数自己在参数列表中实现，FUNK函数框架不提供该定义；
+这个例子里的sum变量不是必须的，可以直接使用参数*ret来保存中间结果；
 
-# FUNK函数的形式
-3. FUNK函数体内部使用了this变量名，是FUNK函数结构体指针；不可以有其他同名变量；
-FUNK函数没有
-```C
-Continuation* add(Continuation* co, int a, int b, int * ret)
-{
-  VAR_BEGIN
-  struct timespec start;
-  struct timespec now;
-  VAR_END
-
-  if (!this) { *ret = 1; EXIT; }
-  clock_gettime(CLOCK_REALTIME_COARSE,
-      &this->start);
-
-  INIT_END
-
-  clock_gettime(CLOCK_REALTIME,
-      &this->now);
-  if ((this->now.tv_sec -
-      this->start.tv_sec) > 1) {
-    *ret = a + b;
-    EXIT;   }
-
-  YIELD;
-}
-```
-
-
-
-### Continuation结构
-
-Continuation结构必须在每个FUNK函数结构体中内嵌且位于第一个成员位置；相当于所有FUNK函数的“基类”。
-
-ep用于保存执行地址，entry point的意思；
-
-malloc用于表示该FUNK函数结构体是分配在堆上的，在FUNK函数完成或取消时需要回收内存；
-
-```C
-typedef struct
-{
-  void* ep;             /** entry point **/
-  int malloc;           /** 1 for malloced, 0 for stack/static **/
-} Continuation;
-```
-
-### FUNK函数结构体
-
-每个FUNK函数需要定义一个对应的结构体，用于保存函数Yield之后需具有持久性的状态数据；
-
-第一个成员必须为Continuation结构体，成员名称必须为co；推荐结构体类型名称为`funcname_data`的形式，但这不是必须的；
-
-```C
-typedef struct
-{
-  Continuation co;
-  struct timespec start;
-  struct timespec now;
-} add_data;
-```
-
-
-
-### 第一个例子
-
-`_add`函数，代码中没有使用宏定义简化代码形式；该函数没有调用其他FUNK函数；
-
-```C
-typedef struct
-{
-  Continuation co;  // **Continuation结构成员，名称必须为co**
-  struct timespec start;
-  struct timespec now;
-} _add_data;
-
-Continuation* _add(Continuation* co, int a, int b, int * ret)
-{
-  // 强制cast指针类型
-  _add_data * this = (_add_data *) co;
-
-  if (this == 0)
-  {
-    // 如果指针为空，动态创建一个结构体
-    this = malloc(sizeof(_add_data));
-    if (this == 0)
-    {
-      // 在这里书写内存分配的错误处理代码，例如设置*ret返回-1
-      /* process mem error */
-      /* for example: *ret = -1 */
-      return 0;
-    }
-    memset(this, 0, sizeof(*this)); //重要，这可以设置this->co.ep为0
-    this->co.malloc = 1;  //重要，标记该结构体为动态分配的
-  }
-
-  // 这行代码首次调用会继续执行，因为this->co.ep估值为0，之后会跳转
-  if (this->co.ep) goto *this->co.ep;
-
-  // 在这里书写仅首次调用的代码
-  // put first time init code here
-  clock_gettime(CLOCK_REALTIME_COARSE, &this->start);
-
-  // 如果象这个例子一样，内部不调用其他FUNK函数，需要显式用代码强制下次函数进入时跳入下一行执行；
-  this->co.ep = &&INITED;
-
-  INITED: clock_gettime(CLOCK_REALTIME, &this->now);
-
-  if ((this->now.tv_sec - this->start.tv_sec) > 1)
-  {
-    *ret = a + b;
-    // put clean up code here if needed
-    // 函数即将退出，如果有其他需要Clean的工作，代码写在这里
-    if (this->co.malloc)
-    {
-      free(this); // 如果是malloc分配的内存，回收它
-    }
-    else
-    {
-      this->co.ep = 0; // 否则需要设置this->co.ep为0，该结构体之后可以重新使用；
-    }
-    return 0; // 返回0表示函数完成
-  }
-
-  return (Continuation*)this; // 返回指针表示Yield
-}
-```
-
-使用FUNK定义的宏可以大大简化上述代码，结果如下：
-
-```C
-Continuation* add(Continuation* co, int a, int b, int * ret)
-{
-  HEAD_BEGIN(add_data, co) // 这个宏的参数为 
-                           // 1 函数对应的结构体类型 
-                           // 2 第一个Continuation*类型的参数名称
-  // put mem error code here // 这里可以添加内存分配失败时的处理代码
-                             // 宏定义中有do {} while (0)保护这段代码
-  HEAD_END                 // 必须于HEAD_BEGIN配对使用
-
-  // put first time init code here
-  clock_gettime(CLOCK_REALTIME_COARSE, &this->start);
-
-  this->co.ep = &&INITED;
-
-  INITED: clock_gettime(CLOCK_REALTIME, &this->now);
-
-  if ((this->now.tv_sec - this->start.tv_sec) > 1)
-  {
-    *ret = a + b;
-    // put clean up code here if needed
-    EXIT; // 封装了内存回收和co.ep重置的代码；
-  }
-  YIELD; 
-}
-```
-
-### 第二个例子
-
-```C
-typedef struct
-{
-  Continuation co;
-  Continuation* sub;  // 用于保存子FUNK函数结构体指针，必须是Persistent的；
-                      // 如果使用动态内存，无论调用多少个子FUNK函数，一个指针就够了
-                      // 但如果是静态分配，需要为每个子FUNK函数创建一个成员
-                      // 取决于设计需要
-  int sum;
-} _sum_data;
-
-Continuation * _sum(Continuation * co, int a, int b, int c, int * ret)
-{
-  _sum_data * this = (_sum_data *) co;
-  if (this == 0)
-  {
-    this = malloc(sizeof(_sum_data));
-    if (this == 0)
-    {
-      do
-      {
-        // put error code here
-      } while (0);
-      return 0;
-    }
-    memset(this, 0, sizeof(*this));
-    this->co.malloc = 1;
-  }
-  if (this->co.ep)
-    goto *this->co.ep;
-
-  // 这是调用子FUNK函数时遇到Yield返回时的处理，在this->co.ep中保存
-  // 当前代码执行位置。下次调用时可以跳转
-  ENTRY1: if ((this->sub = add(this->sub, a, b, &this->sum)))
-  {
-    this->co.ep = &&ENTRY1;
-    return (Continuation*) this;
-  }
-
-  // 同上
-  ENTRY2: if ((this->sub = add(this->sub, this->sum, c, ret)))
-  {
-    this->co.ep = &&ENTRY2;
-    return (Continuation*) this;
-  }
-
-  if (this->co.malloc)
-  {
-    free(this);
-  }
-  else
-  {
-    this->co.ep = 0;
-  }
-  return 0;
-}
-```
-
-同样的，如果使用FUNK宏这个函数形式也可以大大简化：
+为了书写简介，FUNK函数设计不保存全部参数列表里的变量；这意味着对FUNK函数而言，参数可能是volatile的；但是FUNK函数不需要主动处理这个问题；由调用者来保证，如果它确实理解子程序的逻辑，它也可以故意修改参数；FUNK对此不做约定；
 
 ```C
 Continuation * sum(Continuation * co, int a, int b, int c, int * ret)
 {
-  HEAD_BEGIN(sum_data, co)
-  // put mem error code here
-  HEAD_END
-  // put first time init code here
-  CALL_FUNK(sub, add, a, b, &this->sum);
-  CALL_FUNK(sub, add, this->sum, c, ret);
+  VAR_BEGIN
+  int sum;
+  VAR_END
 
-  EXIT;
+  if (!this) { *ret = -1; EXIT(); }
+
+  while(CALL_FUNK(add, a, b, &this->sum)) YIELD();
+  if (this->sum == -1) { // mem fail
+    *ret = -1;
+    EXIT();
+  }
+
+  while(CALL_FUNK(add, this->sum, c, ret)) YIELD();
+  EXIT();
 }
 ```
 
-### 用例
-
-这是动态分配内存的代码用例，只需临时声明一个Continuation指针初始化为0即可；sum和add都会自己创建结构体并在完成后销毁；
+这个例子主要展示另一个宏CALL_FUNK()的用法，这是一个很简单的宏展开，原型是：
 
 ```C
+#define CALL_FUNK(name,...)
+```
+
+name是被调用的FUNK函数名称，后面是参数列表；从函数角度理解，这个宏的返回如果是NULL，意味着被调函数结束，可能功能已经完成，也可能初始化错误，包括内存分配错误；
+
+第三个例子：
+
+这个例子展示一下在main函数里直接调用一个FUNK函数的方法；调用者需要创建一个Continuation*类型指针并初始化为0；然后就可以使用这个指针同时作为参数和返回值反复调用FUNK函数；最终函数完成时会返回0值；内存分配和销毁都在FUNK内部完成，调用函数不需要做任何处理；
+
+```C
+int main(void)
+{
+  int ret;
+  setbuf(stdout, NULL);
+
   Continuation* co = 0;
   while ((co = sum(co, 1, 2, 4, &ret)))
   {
@@ -346,39 +162,236 @@ Continuation * sum(Continuation * co, int a, int b, int c, int * ret)
     printf("wake up\n");
   }
   printf("sum 1, 2, 4 is %d\n", ret);
+
+  return 0;
+}
 ```
 
-这是静态分配FUNK函数对象的使用方法；在栈上分配也是类似的方式。
+# 总结
+
+## Yield()
+
+在三个类函数宏定义中，Exit()和普通的return没什么分别，CALL_FUNK()也只是一个形式展开；但Yield()不同；
+
+Yield()是唯一会更新Continuation结构体内代码执行位置的地方；Yield()承诺在何处退出，下次调用就会在何处进入；在VAR_END宏展开的第一句就是跳转goto跳转语句，使用co变量内的ep地址跳转：
 
 ```C
-add_data add_d;
-sum_data sum_d =
-{ .sub = (Continuation*) &add_d, };
+#define VAR_END                         \
+  }* this = (struct _func_data *) co;   \
+  if (this) goto *this->co.ep;          \
+  if ((this = malloc(sizeof(*this))))   \
+    memset(this, 0, sizeof(*this));
+```
 
-void main()
+Yield()是实现Generator/Coroutine形式的核心；它会带来代码书写上的思维方式变化；你不但可以在调用子FUNK函数时使用Yield()，也可以用Yield()轮循状态，或者把工作分成很多份；例如要处理1000个数据，每次处理10个的倍数就Yield()，然后下次继续处理，这样相当于实现了低优先级，在处理大量数据时也不担心影响系统性能；
+
+## 第一次调用会提供参数，但是后续的每次调用都提供参数，不怕影响性能吗？
+
+是的；如果每个函数都在独立的编译单元，这样做是可能会产生性能上的问题；但是对于MCU编程而言，最好的办法是Single Compilation Unit编译，让编译器尽可能把函数都inline掉；这个问题留给编译器来解决，目前还是认为获得这种形式上的简洁（而不是写一个Init函数，写一个Run函数），更为重要；
+
+## FUNK没有在第一次调用时保存所有参数，这样做没问题吗？参数不是看起来变成了Volatile的吗？
+
+起初我认为这是个问题，但写了几个版本之后我现在认为这是一个Feature，而且是很重要的Feature；
+
+第一，自动化保存任意变量的宏是没戏的，写不出来；如果每次都让开发者自己手写，那也很累；目前这样最简单；
+
+第二，如果确实有这个需要，开发者可以自己写代码；FUNK没有禁止这样做；
+
+第三，每次可以给不同参数的一个巨大好处是你可以在内部写一个比函数流程略微复杂一点的状态机，比如提供不同的OpCode，提供一些新的事件、或者要求Cancel操作、等等；这比从外部做统一框架处理事件灵活得多；
+
+## 为什么只使用动态内存？在MCU上这样做不是很危险吗？
+
+在前面一两个版本我曾经认为这是个很严重的问题，也曾经有一个版本支持静态分配的数据结构；但是后来我改变了主意，删除了这个特性；
+
+现在我觉得这是一个很棒的设计决定，因为它让FUNK内部的对象变得很Local；如果你使用static存储分配FUNK的数据结构，使用者必须在外部维护它的状态，在操作取消的时候，在系统初始化的时候，会产生大量代码而且容易犯错误；
+
+你可以在另一篇Wiki中看到FUNK的Motivation；它的设计目的就是要让states更Local，更Encapsulated，如果支持使用Static变量，不可避免的会让开发者在某些场景下来维护这些态；这就和设计哲学相反了。
+
+那么使用动态内存的危险性如何解决呢？我目前考虑的办法是：
+
+很简单。因为FUNK的参数是Volatile的（It's a FEATURE!），你完全可以在初始化的时候把FUNK需要的FUNK全部调用下来，让所有FUNK都处于某种状态（通过参数传递状态），然后都Yield回来，后面再使用其他OpCode参数让sub-FUNK走不同的逻辑流程；这样就相当于在系统初始化的时候只做一次Malloc，就不担心内存碎片问题了。
+
+## FUNK看起来过于简陋了，是追求minimalist吗？
+
+NO
+
+FUNK提供了一种机制；Continuation；
+
+FUNK让书写代码非常简洁和自然；
+
+FUNK应该提供更多的机制性和框架性的约定吗？有可能，而且肯定在代码实践中还会发现新的问题；但是增加功能之前必须明确定义问题，找出最佳实践；
+
+FUNK没有约定错误返回机制，没有强制首次保存变量禁止变量改动，目前还也没有考虑做一个全局的Scheduler，因为Coroutine本来就是协作式多任务，由FUNK代码自己决定占用多久CPU资源而不是让Scheduler来决定；你如果需要什么样的逻辑，你可以自己写，用或者不用FUNK形式都不是问题；
+
+FUNK需要在全局提供全部FUNK的管理吗？为了Debug，可能会添加这个功能；但是为了应用，我现在还没想好；调用sub-FUNK的句柄现在放在Continuation结构中，这意味着任何时候，FUNK调用构成一个栈关系，在顶层看如果有多个并发的任务都在使用FUNK，那就构成了多个Thread，FUNK句柄之间构成了链表；
+
+但是一个FUNK可能需要维护多个FUNK句柄，就像前面说的，初始化之后握着句柄根据逻辑选择性调用；那么，这个sub FUNK句柄该放在自己的句柄内，还是放在自己的数据结构中，目前我还没想好；未来有两种可能，一个FUNK句柄（Continuation结构）中维护多个sub FUNK句柄，或者一个都不维护；前者的好处是全局可以获得所有FUNK tree；后者则把决定权完全交给FUNK自己；目前还没找到一个真正重要的理由需要采用前者的方式；眼前暂时这样；代码实践会告诉我们那种设计是更好的；
+
+FUNK还提供了另外一个想起来更加有趣的事情，既然FUNK有句柄，它不就可以传递了吗？是的，有这种可能；但还是那句话，你想解决什么问题呢？有什么问题用这种方式解决起来更好吗？
+
+All in all，FUNK定义了一个问题，解决了它，目前看起来还不错；它没想成为一个Full Fledged的OS，没想把OS教科书上的各种概念都拿来实现一遍，你做得越多，限制越多，使用起来越不灵活；复杂不是美，简单有序才是；
+
+**FUNK is a mechanism, not a policy.**
+
+## FUNK和ProtoThread比，你更推荐哪个呢？
+
+ProtoThread是在Contiki中是经过实践验证的；我个人在几个项目中小范围用过ProtoThread库；在必须快速返回的Event Driven环境中，它很好的解决了和外部模块通讯时不断的使用Message定时器和Self-Message来完成一个Transaction的代码；
+
+代码的问题还不是不连续，就像另一篇Wiki里陈述的那样，如果线性流程、设计确定、一次写成代码Event Driven并无问题，但是如果流程有分支，设计经常变动，那就是噩梦了；Where Thread Rocks。
+
+ProtoThread是基于Static变量的；这是直接阻止开发者写大面积代码的原因；你需要为每个Function建立结构体，赋值，然后调用，就太繁琐了，这是FUNK解决的；
+
+另外我还想强调FUNK让state更加Local的问题，这非常重要；动态语言受欢迎（也开发效率高）的一个原因是它的Constructor/Destructor封装，易于重用，不易出错；这是FUNK提供的；
+层面上的
+实际上，如果从OO角度说，FUNK就是一个Class的Static方法，集创建、初始化和销毁对象于一个接口，且书写极其简单，比任何OO语言都更简单，而且最棒的，它是C语言；
+
+FUNK没有在任何有规模的项目中使用过，这是我下面的工作；希望它能经过实践的检验，是可行的；
+
+## FUNK现在的代码稳定吗？
+
+NO.
+
+我只能说上面提到的设计决策，基本确定了；
+
+FUNK一共就50行代码，一点儿也不难；你可以随意的玩儿、改动和尝试；也许你能写出我完全没有想到的可能性；Everything is possible，这是编程的艺术之美。
+
+---
+
+> If at first, the idea is not absurd, then there is no hope for it." - Albert Einstein
+
+---
+
+# 代码
+
+### funk.h
+
+```C
+#ifndef __FUNK_C_H_
+#define __FUNK_C_H_
+
+#include <string.h>
+
+#define CONCAT01(a, b)        a##b
+#define CONCAT02(a, b)        CONCAT01(a, b)
+
+#define EXIT()                          \
+  do {                                  \
+    if (this) free(this);               \
+    return 0;                           \
+  } while(0)
+
+#define YIELD()                         \
+  CONCAT02(ENTRY, __LINE__):            \
+  do {                                  \
+    if (this->co.ep ==                  \
+        && CONCAT02(ENTRY, __LINE__))   \
+    {                                   \
+      this->co.ep = 0;                  \
+    }                                   \
+    else                                \
+    {                                   \
+      this->co.ep =                     \
+        && CONCAT02(ENTRY, __LINE__);   \
+      return (Continuation*)this;       \
+    }                                   \
+  } while (0)
+
+#define CALL_FUNK(name,...)             \
+    (this->co.sub =                     \
+    name(this->co.sub, __VA_ARGS__))    \
+
+#define VAR_BEGIN                       \
+  struct _func_data {                   \
+    Continuation co;
+
+#define VAR_END                         \
+  }* this = (struct _func_data *) co;   \
+  if (this) goto *this->co.ep;          \
+  if ((this = malloc(sizeof(*this))))   \
+    memset(this, 0, sizeof(*this));
+
+typedef struct Continuation {
+  void* ep;                   /** entry point **/
+  struct Continuation* sub;   /** sub func **/
+} Continuation;
+
+#endif
+```
+
+### main.c （用例）
+
+```C
+/*
+ *  Created on: Apr 10, 2015
+ *      Author: ma (matianfu@gmail.com)
+ *      Apache License
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <time.h>
+#include "funk.h"
+
+Continuation* add(Continuation* co,
+    int a, int b, int * ret)
 {
-  /** Second example, use static FUNK object **/
-  while ((co = sum((Continuation*) &sum_d, 1, 3, 5, &ret)))
+  struct timespec now;
+  VAR_BEGIN
+  struct timespec start;
+  VAR_END
+
+  if (!this) { *ret = 1; EXIT(); }
+
+  clock_gettime(CLOCK_REALTIME_COARSE, &this->start);
+
+  while(1)
+  {
+    clock_gettime(CLOCK_REALTIME, &now);
+    if ((now.tv_sec - this->start.tv_sec) > 1)
+    {
+      break;
+    }
+    YIELD();
+  }
+
+  *ret = a + b;
+  EXIT();
+}
+
+Continuation * sum(Continuation * co,
+    int a, int b, int c, int * ret)
+{
+  VAR_BEGIN
+  int sum;
+  VAR_END
+
+  if (!this) { *ret = -1; EXIT(); }
+
+  while(CALL_FUNK(add, a, b, &this->sum)) YIELD();
+  if (this->sum == -1) { // mem fail
+    *ret = -1;
+    EXIT();
+  }
+
+  while(CALL_FUNK(add, this->sum, c, ret)) YIELD();
+  EXIT();
+}
+
+int main(void)
+{
+  int ret;
+  setbuf(stdout, NULL);
+
+  Continuation* co = 0;
+  while ((co = sum(co, 1, 2, 4, &ret)))
   {
     sleep(1);
     printf("wake up\n");
   }
-  printf("sum 1, 3, 5 is %d\n", ret);
+  printf("sum 1, 2, 4 is %d\n", ret);
+
+  return 0;
 }
+
 ```
-
-### FAQ：
-
-1. 为什么不使用两个函数，一个用于初始化参数另一个用于后续执行？
-
-一个函数书写快捷；只写一个函数的一个副作用是编译器可能会在再次调用时产生参数压栈指令；解决这个问题的办法是强制编译器进行Single Compilation Unit编译，充分优化；实现SCU的最简单办法是手写一个Makefile，只调用一次gcc编译命令，在MCU上这是可行的。
-
-2. 为什么不用函数内嵌的结构体？
-
-如果不会静态分配FUNK对象或者在栈上分配FUNK对象，这样做是可能的，而且代码更紧凑一些；但是如果需要静态分配就不可能了。写在函数体内的结构定义外部是不可见的。
-
-使用动态方法在内存充裕时是推荐的，毕竟对MCU的状态机而言，同时运行的FUNK数量不会很多；但这个决策还是需要实际写了测试了再说。
-
-3. 下一步的开发计划？
-
-先用FUNK实际写一些代码试试；另外FUNK目前没有取消的机制；而FUNK对Continuation结构体的约定是，如果ep不为0这个FUNK是运行中，在顶层状态机出现事件抛弃当前FUNK栈时，需要有一个重置所有FUNK的方式，而且需要回收内存。
