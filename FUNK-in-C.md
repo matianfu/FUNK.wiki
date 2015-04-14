@@ -2,13 +2,13 @@
 
 FUNK函数，或FUNK对象，是一个有态函数，运行于合作式多任务场景（MCU上常见的While Loop组合状态机）；
 
-FUNK函数返回时返回Exit或者Yield两种状态；
+FUNK函数返回时返回Exit或者Yield两种状态；Exit表示函数执行结束；Yield表示FUNK函数交出CPU资源；
 
-FUNK库提供了5个C Macro封装复杂代码；其中VAR_BEGIN和VAR_END是结构性的，必须放在函数体的固定位置；
+FUNK库提供了5个C Macro封装复杂代码；其中`VAR_BEGIN`和`VAR_END`是结构性的，必须放在函数体的固定位置；
 
-YIELD()和EXIT()是没有参数的C Function-like macro，形式上使其看起来象一个函数调用，强调其行为特性；
+`YIELD()`和`EXIT()`是没有参数的C Function-like macro，形式上使其看起来象一个函数调用，强调其行为特性；
 
-CALL_FUNK()宏用于在父FUNK函数中调用子FUNK函数，使其形式上看起来友好一些；
+`CALL_FUNK()`宏用于在父FUNK函数中调用子FUNK函数，使其形式上看起来友好一些；
 
 FUNK仅提供了一个结构体定义，`Continuation`，任何FUNK函数用于保存状态的数据结构体都必须在第一成员变量位置内嵌该结构体，相当于OO的继承概念；但书写代码时无需显式书写这些代码和了解结构体内部变量含义，只需使用上述的宏定义即可；
 
@@ -35,20 +35,28 @@ Continuation* func_name(Continuation* co,...)
 形式约定：
 
 0. func_name是FUNK函数的名称；
-1. 第一个参数必须为Continuation结构体指针，名字必须为co；
-2. 返回类型为Continuation结构体指针；
+1. 第一个参数必须为`Continuation`结构体指针，名字必须为`co`；
+2. 返回类型为`Continuation`结构体指针；
 
-返回空值（0）意味着该函数结束，返回非空值意味着该函数返回了Yield；返回值相当于这个函数的句柄，调用者必须在下一次调用时将该返回值作为函数的第一个参数送入；首次调用可以使用Continuation类型的空指针变量（而非NULL常数）；
+返回空值(0)意味着该函数结束，返回非空值意味着该函数返回了Yield；返回值事实上是这个FUNK函数（内嵌和隐含的）结构体指针，相当于这个FUNK函数的句柄，调用者必须在下次调用时将该指针作为FUNK函数的第一个参数送入；
+
+首次调用可以使用`Continuation`类型的空指针变量（值为0，非`NULL`常数）；
 
 # FUNK函数实现的代码块
 
 FUNK函数只有上述一个调用接口，不需要在函数体外部定义struct结构体；
 
-VAR_BEGIN和VAR_END宏定义会自动在函数内创建一个外部不可见的struct类型，VAR_END宏和EXIT()宏会自动处理结构体创建和销毁的过程，respectively；开发者自己维护结构体指针生命周期；也不该主动访问结构体内内嵌的Continuation对象的内部状态，除非是Debug用。
+`VAR_BEGIN`和`VAR_END`宏定义会自动在函数内创建一个外部不可见的struct类型；
 
-开发者需要按照FUNK约定的函数行为书写代码，推荐使用上述宏定义；也可以充分理解宏定义和FUNK函数的约定，写标准C代码，但会比较繁琐。
+`VAR_END`宏和`EXIT()`宏会自动处理结构体创建和销毁的过程，respectively；
 
-this变量名在C里面是没有定义的，FUNK在函数体内部使用该变量名作为结构体指针。
+调用者（Caller）需维护被调（Callee）的FUNK函数指针的生命周期；如果在被调函数结束之前抛弃该指针，则会产生内存泄漏无法收回；
+
+调用者不该使用该指针主动访问被调FUNK函数结构体内嵌的`Continuation`对象的内部状态，尤其不能修改，除非Debug用；
+
+开发者需要按照FUNK约定的函数行为书写代码，应使用上述宏定义；也可以充分理解宏定义和FUNK函数的约定，写标准C代码，但会比较繁琐。
+
+`this`变量名在C里面没有定义，FUNK在函数体内部使用该变量名作为结构体指针。
 
 ```C
 Continuation* func_name(Continuation* co,...)
@@ -75,15 +83,19 @@ Continuation* func_name(Continuation* co,...)
 
 第一个例子：
 
-add是一个实现加法的FUNK函数；增加了一个等待超时的特性模拟Blocking Function；
+`add`是一个实现加法的FUNK函数；增加了一个等待超时的特性模拟Blocking Function；
 
-add函数需要两个变量，start用于首次调用时保存时间；now用于之后的每次重新调用时获取当前系统时间；start必须是persistent变量，所以放在VAR_BEGIN和VAR_END宏之间声明；now是可以分配在栈上的临时变量，可以放在VAR_BEGIN之前声明；
+`add`函数需要两个变量，`start`用于首次调用时保存时间；`now`用于之后的每次重新调用时获取当前系统时间；
 
-如果不是寸土必争的节省内存，建议只把变量写在VAR_BEGIN和VAR_END之间，这样保证不会出错；
+`start`必须是persistent变量，必须放在`VAR_BEGIN`和`VAR_END`宏之间声明；`now`是可以分配在栈上的临时变量，可以放在`VAR_BEGIN`之前声明；
 
-注意Yield()和while()配合的写法；常见的状态机或消息事件驱动代码框架里，对应的Pattern是break/return与if配合使用；Yield()控制流程会稍稍改变程序员的思维习惯，但很快就会发现这个写法非常方便；
+如果不是寸土必争的节省内存，建议只把变量写在`VAR_BEGIN`和`VAR_END`之间，这样保证不会出错；
 
-声明在VAR_BEGIN之前的栈上的变量，可以直接写初始化语句，和通常的C Function一样；写在VAR_BEGIN和VAR_END之间的变量，实际上宏展开后是结构体的声明；所以不能直接写初始化或赋值语句；这些语句应该写在VAR_END之后；
+注意`YIELD()`和`while()`配合的写法；常见的状态机或消息事件驱动代码框架里，对应的Pattern是`break/return`与`if`配合使用；`YIELD()`控制流程会稍稍改变程序员的思维习惯，但很快就会发现这个写法非常方便；
+
+声明在`VAR_BEGIN`之前的栈上的变量，可以直接写初始化语句，和通常的C Function一样；
+
+写在`VAR_BEGIN`和`VAR_END`之间的变量，实际上宏展开后是结构体的声明；所以不能直接写初始化或赋值语句；这些语句应该写在`VAR_END`之后；
 
 ```C
 Continuation* add(Continuation* co, 
@@ -114,7 +126,7 @@ Continuation* add(Continuation* co,
 
 第二个例子
 
-sum函数，这个函数是计算3个整数的和，通过调用前面的add函数两次完成；
+`sum`函数，这个函数是计算3个整数的和，通过调用前面的`add`函数两次完成；
 
 ```C
 Continuation * sum(Continuation * co,
@@ -138,24 +150,24 @@ Continuation * sum(Continuation * co,
   EXIT();
 }
 ```
-这个例子里的sum变量不是必须的，可以直接使用参数*ret来保存中间结果；
+这个例子里的`sum`变量不是必须的，可以直接使用参数`*ret`来保存中间结果；
 
 为了书写简介，FUNK函数设计不保存全部参数列表里的变量；这意味着对FUNK函数而言，参数可能是volatile的；但是FUNK函数不需要主动处理这个问题；由调用者来保证，如果它确实理解子程序的逻辑，它也可以故意修改参数；FUNK对此不做约定；
 
-这个例子主要展示另一个宏CALL_FUNK()的用法，这是一个很简单的宏展开，定义是：
+这个例子主要展示另一个宏`CALL_FUNK()`的用法，这是一个很简单的宏展开，定义是：
 
 ```C
 #define CALL_FUNK(co, name,...)         \
     (co = name(co, __VA_ARGS__))        \
 ```
 
-co是一个Continuation指针，首次调用时必须为0，调用结束后也会被sub-FUNK赋值为0；
+`co`是一个`Continuation`指针，首次调用时必须为0，调用结束后也会被sub-FUNK赋值为0；
 
-name是被调用的FUNK函数名称，后面是参数列表；从函数角度理解，这个宏的返回如果是NULL，意味着被调函数结束，可能功能已经完成，也可能初始化错误，包括内存分配错误；
+`name`是被调用的FUNK函数名称，后面是参数列表；从函数角度理解，这个宏的返回如果是NULL，意味着被调FUNK函数结束，可能功能已经完成，也可能初始化错误，包括内存分配错误；
 
 第三个例子：
 
-这个例子展示一下在main函数里直接调用一个FUNK函数的方法；调用者需要创建一个Continuation*类型指针并初始化为0；然后就可以使用这个指针同时作为参数和返回值反复调用FUNK函数；最终函数完成时会返回0值；内存分配和销毁都在FUNK内部完成，调用函数不需要做任何处理；
+这个例子展示一下在`main`函数里直接调用一个FUNK函数的方法；调用者需要创建一个`Continuation*`类型指针并初始化为0；然后就可以使用这个指针同时作为参数和返回值反复调用FUNK函数；最终函数完成时会返回0值；内存分配和销毁都在FUNK内部完成，调用函数不需要做任何处理；
 
 ```C
 int main(void)
