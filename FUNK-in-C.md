@@ -2,7 +2,7 @@
 
 FUNK函数，或FUNK对象，是一个有态函数，运行于合作式多任务场景（MCU上常见的While Loop组合状态机）；
 
-FUNK函数返回时返回Exit或者Yield两种状态；Exit表示函数执行结束；Yield表示FUNK函数交出CPU资源；
+FUNK函数返回时返回Exit/0或者Yield/1两种状态；Exit/0表示函数执行结束；Yield/1表示FUNK函数交出CPU资源；
 
 FUNK库提供了5个C Macro封装复杂代码；其中`VAR_BEGIN`和`VAR_END`是结构性的，必须放在函数体的固定位置；
 
@@ -200,7 +200,9 @@ typedef struct Continuation {
 } Continuation;
 ```
 
-**VA_BEGIN**
+**`VAR_BEGIN`**
+
+`VAR_BEGIN`是FUNK内部数据结构体定义的开始，并直接定义了第一个成员；
 
 ```C
 #define VAR_BEGIN                       \
@@ -208,9 +210,9 @@ typedef struct Continuation {
     Continuation co;
 ```
 
-VA_BEGIN是FUNK内部数据结构体定义的开始，并直接定义了第一个成员；
+**`VAR_END`**
 
-**VA_END**
+`VAR_END`结束了内嵌结构体的声明同时定义了一个this指针，把传入函数的co指针强制转成函数结构体指针；
 
 ```C
 #define VAR_END                         \
@@ -220,17 +222,17 @@ VA_BEGIN是FUNK内部数据结构体定义的开始，并直接定义了第一�
     memset(this, 0, sizeof(*this));
 ```
 
-`VA_END`结束了内嵌结构体的声明同时定义了一个this指针，把传入函数的co指针强制转成函数结构体指针；
+`goto`跳转语句将流程跳转到`co`成员的`ep`地址，该地址是由上一次`YIELD()`执行return时记录的；
 
-`goto`跳转语句将流程跳转到co成员的ep地址，该地址是由上一次Yield执行return时记录的；
+第一次调用该函数，`this`指针为空，则代码为函数结构体分配一段内存并把内部成员全部置0，包括内嵌的`Continuation`结构体的`ep`成员；
 
-第一次调用该函数，this指针为空，则代码为之分配一段内存并把内部成员全部置0，包括内嵌的Continuation结构的ep成员；
+在这段代码执行后，如果没有`goto`跳出，则是第一次运行；
 
-在这段代码执行后，如果没有goto跳出，则是第一次运行；在这段代码后面开发者自己书写的代码必须处理this指针为空的情况，即内存分配失败，且必须调用Exit()结束FUNK函数；
+在这段代码后面开发者自己书写的代码必须处理`this`指针为空的情况，即内存分配失败，且必须调用`EXIT()`结束FUNK函数；
 
-**EXIT()**
+**`EXIT()`**
 
-EXIT()是唯一返回0值的地方；表示FUNK函数结束；如果this指针不为空，则释放内存；
+`EXIT()`是唯一返回0值的地方；表示FUNK函数结束；如果`this`指针不为空，释放内存；
 
 ```C
 #define EXIT()                          \
@@ -240,11 +242,11 @@ EXIT()是唯一返回0值的地方；表示FUNK函数结束；如果this指针�
   } while(0)
 ```
 
-**YIELD()**
+**`YIELD()`**
 
-YIELD()是唯一返回非零值的return；实际返回值是FUNK函数结构体指针；YIELD()在退出时保存当前运行位置到内嵌Continuation成员的ep成员内；
+`YIELD()`是唯一返回非零值的`return`；实际返回值是FUNK函数结构体指针；`YIELD()`在退出时保存当前运行位置到内嵌`Continuation`结构体的`ep`成员内；
 
-YIELD()也是除了第一次函数入口之外唯一会被goto语句跳转到的地方；
+`YIELD()`是唯一修改`ep`值的地方，因此它的执行位置也是唯一会被goto语句跳转到的地方；
 
 ```C
 #define YIELD()                         \
@@ -264,30 +266,37 @@ YIELD()也是除了第一次函数入口之外唯一会被goto语句跳转到的
   } while (0)
 ```
 
-来考虑一下ep指针的状态变化；首次函数调用，goto语句不生效；malloc之后，`VA_END`宏保证它的初值为0；
+来考虑一下`ep`的状态变化；
 
-如果执行到EXIT()，整个结构体被free，ep的值不重要；
+首次函数调用，`goto`语句不生效；`malloc`之后，`VAR_END`宏保证它的初值为0；
 
-如果执行到YIELD()，ep被赋予YIELD()处的执行地址；函数退出，再次进入时，goto直接跳转到该地址；此时YIELD()宏可以比较ep地址和自己的地址判定这是goto语句跳转进来的，应该继续执行而不是return，但是它必须把ep值改写成非当前执行地址的值，否则如果Yield()处于一个循环体内，它下次执行到同一位置时，前述比较表达式仍然成立，就会一直循环下去；在这个宏里设置ep为零值；如果再次执行到同一地点，它就可以根据ep值与当前位置不同而执行return，同时保存当前地址给下一次进入时goto使用；
+如果执行到`EXIT()`，整个结构体被`free`，`ep`的值不重要；
 
-运行过程中ep值的变化过程如下：
+如果执行到`YIELD()`，`ep`被赋予`YIELD()`处的执行地址；函数退出，再次进入时，`goto`直接跳转到该地址；此时`YIELD()`宏可以比较`ep`地址和当前执行地址判定这是`goto`语句跳转进来的，应该继续执行而不是`return`，但是它必须把`ep`值改写成非当前执行地址的值，否则如果`Yield()`处于一个循环体内，它下次执行到同一位置时，前述比较表达式仍然成立，就会一直循环下去；
+
+所以在`YIELD()`宏里，若比较`ep`地址和当前地址一致，则改写`ep`为零值；若继续执行到同一地址，`YIELD()`就根据`ep`值与当前地址不同判定这是顺序执行过来而不是goto跳过来的，继而执行`return`，同时保存当前地址给下一次进入时`goto`使用；
+
+运行过程中`ep`值的变化过程如下：
 
 1. 首次进入，创建结构体之后，值为0；
-2. 第一次yield之前均为0，yield之后为执行地址；
-3. 再次进入，goto到yield之前，为goto目标值；之后就被清零；直到下一次yield；
+2. 第一次`YIELD()`之前均为0，之后为执行地址；
+3. 再次进入，`goto`到`YIELD()`之前，为有效的目标地址；之后就被清零；直到下一次`YIELD()`；
 
-所以只要代码正确，ep的值在函数执行时都是0；只有yield之后被设置；理解这一点对debug有帮助；
+所以只要代码正确，`ep`的值在函数执行时都是0；只有`YIELD()`之后被设置；理解这一点对debug有帮助；
 
-That's all, nothing magic. no spaghetti code.
+**`CALL_FUNK`**
 
+前面说过了，不赘述。
+
+That's all, nothing magic. No spaghetti code.
 
 # 总结
 
-## Yield()
+## `YIELD()`
 
-在三个类函数宏定义中，Exit()和普通的return没什么分别，CALL_FUNK()也只是一个形式展开；但Yield()不同；
+在三个类函数宏定义中，`EXIT()`和普通的`return`没什么分别，`CALL_FUNK()`也只是一个形式展开；但`YIELD()`不同；
 
-Yield()是唯一会更新Continuation结构体内代码执行位置的地方；Yield()承诺在何处退出，下次调用就会在何处进入；在VAR_END宏展开的第一句就是跳转goto跳转语句，使用co变量内的ep地址跳转：
+`YIELD()`承诺在何处退出，下次调用就会跳转到何处继续执行；在`VAR_END`宏展开的第一句就是跳转`goto`跳转语句；
 
 ```C
 #define VAR_END                         \
@@ -297,13 +306,15 @@ Yield()是唯一会更新Continuation结构体内代码执行位置的地方；Y
     memset(this, 0, sizeof(*this));
 ```
 
-Yield()是实现Generator/Coroutine形式的核心；它会带来代码书写上的思维方式变化；你不但可以在调用子FUNK函数时使用Yield()，也可以用Yield()轮循状态，或者把工作分成很多份；例如要处理1000个数据，每次处理10个的倍数就Yield()，然后下次继续处理，这样相当于实现了低优先级，在处理大量数据时也不担心影响系统性能；
+`YIELD()`是实现Generator/Coroutine形式的核心；它会带来代码书写上的思维方式变化；
+
+你不但可以在调用子FUNK函数时使用`YIELD()`，也可以用`YIELD()`轮循状态，或者把工作分成很多份；例如要处理1000个数据，每次处理10个的倍数就`YIELD()`，然后下次继续处理，这样相当于实现了低优先级，在处理大量数据时也不担心影响系统性能；
 
 ## 第一次调用会提供参数，但是后续的每次调用都提供参数，不怕影响性能吗？
 
 是的；如果每个函数都在独立的编译单元，这样做是可能会产生性能上的问题；但是对于MCU编程而言，最好的办法是Single Compilation Unit编译，让编译器尽可能把函数都inline掉；这个问题留给编译器来解决，目前还是认为获得这种形式上的简洁（而不是写一个Init函数，写一个Run函数），更为重要；
 
-## FUNK没有在第一次调用时保存所有参数，这样做没问题吗？参数不是看起来变成了Volatile的吗？
+## FUNK没有在第一次调用时保存所有参数，这样做没问题吗？参数不是看起来变成了volatile的吗？
 
 起初我认为这是个问题，但写了几个版本之后我现在认为这是一个Feature，而且是很重要的Feature；
 
@@ -317,43 +328,51 @@ Yield()是实现Generator/Coroutine形式的核心；它会带来代码书写上
 
 在前面一两个版本我曾经认为这是个很严重的问题，也曾经有一个版本支持静态分配的数据结构；但是后来我改变了主意，删除了这个特性；
 
-现在我觉得这是一个很棒的设计决定，因为它让FUNK内部的对象变得很Local；如果你使用static存储分配FUNK的数据结构，使用者必须在外部维护它的状态，在操作取消的时候，在系统初始化的时候，会产生大量代码而且容易犯错误；
+现在我觉得这是一个很棒的设计决定，因为它让FUNK内部的对象变得local；local是pure function最美妙的特性，它没有side-effect；虽然FUNK函数仍然是有态的，但这比把对象结构体放在外部静态变量里好得多；
 
 你可以在另一篇Wiki中看到FUNK的Motivation；
 
 [[Programming in NATURAL WAY | https://github.com/matianfu/FUNK/wiki/Programming-in-NATURAL-Way]]
 
-它的设计目的就是要让states更Local，更Encapsulated，如果支持使用Static变量，不可避免的会让开发者在某些场景下来维护这些态；这就和设计哲学相反了。
+它的设计目的就是要让states更local，如果支持使用static变量，不可避免的会让开发者在初始化的时候写初始化代码或者designated initialiser；
+
+另外现在的设计可以让FUNK函数对状态的封装粒度非常细，如果允许static变量，那么这意味着要层层跌跌的组装结构和初始化结构，非常麻烦，那样开发者就会拒绝写细粒度的FUNK函数；
+
+这就和FUNK的设计目的相反了。
 
 那么使用动态内存的危险性如何解决呢？我目前考虑的办法是：
 
-很简单。因为FUNK的参数是Volatile的（It's a FEATURE!），你完全可以在初始化的时候把FUNK需要的FUNK全部调用下来，让所有FUNK都处于某种状态（通过参数传递状态），然后都Yield回来，后面再使用其他OpCode参数让sub-FUNK走不同的逻辑流程；这样就相当于在系统初始化的时候只做一次Malloc，就不担心内存碎片问题了。
+很简单。因为FUNK的参数是volatile的（It's a FEATURE!），完全可以在初始化时把FUNK需要的sub-FUNK全部调用下来，让所有FUNK都把需要的内存分配掉，然后`YIELD()`，进入某种“休眠”状态；
+
+之后High level的FUNK再使用其他OpCode参数让sub-FUNK执行功能；通过参数传递状态信息和执行结果；但是永远不`EXIT()`；
+
+这样就相当于在系统初始化时只做一次`malloc`，不用担心内存碎片问题了，不会有任何MCU编程大师反对这样使用`malloc`的。
 
 ## FUNK看起来过于简陋了，是追求minimalist吗？
 
 NO
 
-FUNK提供了一种机制；Continuation；
+FUNK提供了一种机制：Continuation；
 
-FUNK让书写代码非常简洁和自然；
+FUNK实现了一个目标：让书写Generator/Coroutine代码非常简洁、自然；
 
 FUNK应该提供更多的机制性和框架性的约定吗？有可能，而且肯定在代码实践中还会发现新的问题；但是增加功能之前必须明确定义问题，找出最佳实践；
 
-FUNK没有约定错误返回机制，没有强制首次保存变量禁止变量改动，目前还也没有考虑做一个全局的Scheduler，因为Coroutine本来就是协作式多任务，由FUNK代码自己决定占用多久CPU资源而不是让Scheduler来决定；你如果需要什么样的逻辑，你可以自己写，用或者不用FUNK形式都不是问题；
+FUNK没有约定错误返回机制，没有强制首次保存变量禁止变量改动，目前还没有考虑做一个全局的Scheduler，因为Coroutine本来就是协作式多任务，由FUNK代码自己决定占用多久CPU资源而不是让Scheduler来决定；做一个独立的Scheduler，如果就分配CPU资源这个目的而言，与Coroutine设计本身就是向左的；如果处于系统休眠和功耗考虑，可能需要一个这样的facility，但不一定是Scheduler；
 
-FUNK需要在全局提供全部FUNK的管理吗？为了Debug，可能会添加这个功能；但是为了应用，我现在还没想好；
+FUNK需要在全局提供全部FUNK函数的管理吗？为了Debug，可能会添加这个功能；但是为了应用，现在还没想出会有什么收益；
 
 调用sub-FUNK的句柄在0.06版中放在Continuation结构中，这意味着任何时候，FUNK调用构成一个栈，在顶层看如果有多个并发的任务都在使用FUNK，那就构成了多个Thread，FUNK句柄之间构成了链表；
 
-但是在0.07版更新后，这个sub-FUNK句柄放在了FUNK自己的结构体内；考虑到一个FUNK可能同时需要维护多个FUNK句柄，就像前面说的，初始化之后握着句柄根据逻辑选择性调用；
+在0.07版更新后，这个sub-FUNK句柄放在了FUNK自己的结构体内；考虑到一个FUNK可能同时需要维护多个FUNK句柄，就像前面说的，初始化之后握着多个sub-FUNK句柄根据逻辑选择性调用；
 
-在全局为所有FUNK句柄建立关系、FUNK对象树可能会有好处，但目前还不够具体；所以索性把决定权完全交给FUNK自己；实际的代码实践会告诉我们是否需要如此；
+在全局为所有FUNK句柄建立关系、构建FUNK对象树可能会有好处，但目前还不够具体；所以索性把决定权完全交给FUNK自己；实际的代码实践会告诉我们是否需要如此；
 
-FUNK还提供了另外一个想起来更加有趣的事情，既然FUNK有句柄，它不就可以传递了吗？是的，有这种可能；但我并不熟悉Javascript那样传递Function对象和支持Closure的编程范式；目前想不出这样做能解决什么问题，或者说有什么问题用这种方式解决起来更好。
+FUNK还提供了另外一个想起来更加有趣的事情，既然FUNK有句柄，它不就可以传递了吗？是的，有这种可能；但我并不熟悉Javascript那样传递Function对象和支持Closure的编程范式；目前也不清楚这样做能解决什么问题；
 
 All in all，FUNK定义了一个问题，解决了它，目前看起来还不错；它没想成为一个Full Fledged的OS，没想把OS教科书上的各种概念都拿来实现一遍，你做得越多，限制越多，使用起来越不灵活；复杂不是美，简单有序才是；
 
-**FUNK is a mechanism, not a policy.**
+Up to now, **FUNK is a mechanism, not a policy.**
 
 ## FUNK和ProtoThread比，你更推荐哪个呢？
 
@@ -363,9 +382,9 @@ ProtoThread是在Contiki中是经过实践验证的；我个人在几个项目�
 
 ProtoThread是基于Static变量的；这是直接阻止开发者写大面积代码的原因；你需要为每个Function建立结构体，赋值，然后调用，就太繁琐了，这是FUNK解决的；
 
-另外我还想强调FUNK让state更加Local的问题，这非常重要；动态语言受欢迎（也开发效率高）的一个原因是它的Constructor/Destructor封装，易于重用，不易出错；这是FUNK提供的；
+另外我还想强调FUNK让state更加local的问题，这非常重要；动态语言受欢迎（也开发效率高）的一个原因是它的Constructor/Destructor封装，易于重用，不易出错；这是FUNK提供的；
 
-实际上，如果从OO角度说，FUNK就是一个Class的Static方法，集创建、初始化和销毁对象于一个接口，且书写极其简单，比任何OO语言都更简单，而且最棒的，它是C语言；
+实际上，如果从OO角度说，FUNK就是一个Class的Static方法，集创建、初始化和销毁对象于一个接口，书写极其简单，比任何OO语言都更简单，而且最棒的，它是C语言；
 
 FUNK没有在任何有规模的项目中使用过，这是我下面的工作；希望它能经过实践的检验，是可行的；
 
