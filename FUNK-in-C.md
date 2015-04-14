@@ -19,8 +19,10 @@ Apache License
 # 版本
 
 代码版本 0.07
+
 语言: C语言
-编译器：仅支持GCC
+
+编译器：仅支持GCC，需要GCC Labels as Values扩展；
 
 # FUNK函数的接口形式：
 
@@ -172,6 +174,100 @@ int main(void)
   return 0;
 }
 ```
+# 结构体与宏说明
+
+**`struct Continuation`**
+
+内部只有一个ep成员，用于保存FUNK函数Yield时的执行地址；它的状态变化过程见YIELD()宏说明，YIELD()宏是唯一修改该值的地方；
+
+所有函数结构体的第一个成员必须是Continuation结构体；名称必须是co，使用`VA_BEGIN`宏可以自动展开该代码定义；
+
+```C
+typedef struct Continuation {
+  void* ep;                   /** entry point **/
+} Continuation;
+```
+
+**VA_BEGIN**
+
+```C
+#define VAR_BEGIN                       \
+  struct _func_data {                   \
+    Continuation co;
+```
+
+VA_BEGIN是FUNK内部数据结构体定义的开始，并直接定义了第一个成员；
+
+**VA_END**
+
+```C
+#define VAR_END                         \
+  }* this = (struct _func_data *) co;   \
+  if (this) goto *this->co.ep;          \
+  if ((this = malloc(sizeof(*this))))   \
+    memset(this, 0, sizeof(*this));
+```
+
+`VA_END`结束了内嵌结构体的声明同时定义了一个this指针，把传入函数的co指针强制转成函数结构体指针；
+
+`goto`跳转语句将流程跳转到co成员的ep地址，该地址是由上一次Yield执行return时记录的；
+
+第一次调用该函数，this指针为空，则代码为之分配一段内存并把内部成员全部置0，包括内嵌的Continuation结构的ep成员；
+
+在这段代码执行后，如果没有goto跳出，则是第一次运行；在这段代码后面开发者自己书写的代码必须处理this指针为空的情况，即内存分配失败，且必须调用Exit()结束FUNK函数；
+
+**EXIT()**
+
+EXIT()是唯一返回0值的地方；表示FUNK函数结束；如果this指针不为空，则释放内存；
+
+```C
+#define EXIT()                          \
+  do {                                  \
+    if (this) free(this);               \
+    return 0;                           \
+  } while(0)
+```
+
+**YIELD()**
+
+YIELD()是唯一返回非零值的return；实际返回值是FUNK函数结构体指针；YIELD()在退出时保存当前运行位置到内嵌Continuation成员的ep成员内；
+
+YIELD()也是除了第一次函数入口之外唯一会被goto语句跳转到的地方；
+
+```C
+#define YIELD()                         \
+  CONCAT02(ENTRY, __LINE__):            \
+  do {                                  \
+    if (this->co.ep ==                  \
+        && CONCAT02(ENTRY, __LINE__))   \
+    {                                   \
+      this->co.ep = 0;                  \
+    }                                   \
+    else                                \
+    {                                   \
+      this->co.ep =                     \
+        && CONCAT02(ENTRY, __LINE__);   \
+      return (Continuation*)this;       \
+    }                                   \
+  } while (0)
+```
+
+来考虑一下ep指针的状态变化；首次函数调用，goto语句不生效；malloc之后，`VA_END`宏保证它的初值为0；
+
+如果执行到EXIT()，整个结构体被free，ep的值不重要；
+
+如果执行到YIELD()，ep被赋予YIELD()处的执行地址；函数退出，再次进入时，goto直接跳转到该地址；此时YIELD()宏可以比较ep地址和自己的地址判定这是goto语句跳转进来的，应该继续执行而不是return，但是它必须把ep值改写成非当前执行地址的值，否则如果Yield()处于一个循环体内，它下次执行到同一位置时，前述比较表达式仍然成立，就会一直循环下去；在这个宏里设置ep为零值；如果再次执行到同一地点，它就可以根据ep值与当前位置不同而执行return，同时保存当前地址给下一次进入时goto使用；
+
+运行过程中ep值的变化过程如下：
+
+1. 首次进入，创建结构体之后，值为0；
+2. 第一次yield之前均为0，yield之后为执行地址；
+3. 再次进入，goto到yield之前，为goto目标值；之后就被清零；直到下一次yield；
+
+所以只要代码正确，ep的值在函数执行时都是0；只有yield之后被设置；理解这一点对debug有帮助；
+
+That's all, nothing magic. no spaghetti code.
+
 
 # 总结
 
