@@ -257,7 +257,7 @@ FUNK一共就50行代码，一点儿也不难；你可以随意的玩儿、改�
 
 ---
 
-> If at first, the idea is not absurd, then there is no hope for it." - Albert Einstein
+> If at first, the idea is not absurd, then there is no hope for it. - Albert Einstein
 
 ---
 
