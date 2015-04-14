@@ -84,7 +84,8 @@ add函数需要两个变量，start用于首次调用时保存时间；now用于
 声明在VAR_BEGIN之前的栈上的变量，可以直接写初始化语句，和通常的C Function一样；写在VAR_BEGIN和VAR_END之间的变量，实际上宏展开后是结构体的声明；所以不能直接写初始化或赋值语句；这些语句应该写在VAR_END之后；
 
 ```C
-Continuation* add(Continuation* co, int a, int b, int * ret)
+Continuation* add(Continuation* co, 
+  int a, int b, int * ret)
 {
   struct timespec now;
   VAR_BEGIN
@@ -118,7 +119,8 @@ sum函数，这个函数是计算3个整数的和；
 为了书写简介，FUNK函数设计不保存全部参数列表里的变量；这意味着对FUNK函数而言，参数可能是volatile的；但是FUNK函数不需要主动处理这个问题；由调用者来保证，如果它确实理解子程序的逻辑，它也可以故意修改参数；FUNK对此不做约定；
 
 ```C
-Continuation * sum(Continuation * co, int a, int b, int c, int * ret)
+Continuation * sum(Continuation * co, 
+  int a, int b, int c, int * ret)
 {
   VAR_BEGIN
   int sum;
