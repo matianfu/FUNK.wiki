@@ -205,7 +205,11 @@ Yield()是实现Generator/Coroutine形式的核心；它会带来代码书写上
 
 现在我觉得这是一个很棒的设计决定，因为它让FUNK内部的对象变得很Local；如果你使用static存储分配FUNK的数据结构，使用者必须在外部维护它的状态，在操作取消的时候，在系统初始化的时候，会产生大量代码而且容易犯错误；
 
-你可以在另一篇Wiki中看到FUNK的Motivation；它的设计目的就是要让states更Local，更Encapsulated，如果支持使用Static变量，不可避免的会让开发者在某些场景下来维护这些态；这就和设计哲学相反了。
+你可以在另一篇Wiki中看到FUNK的Motivation；
+
+[[Programming in NATURAL WAY | https://github.com/matianfu/FUNK/wiki/Programming-in-NATURAL-Way]]
+
+它的设计目的就是要让states更Local，更Encapsulated，如果支持使用Static变量，不可避免的会让开发者在某些场景下来维护这些态；这就和设计哲学相反了。
 
 那么使用动态内存的危险性如何解决呢？我目前考虑的办法是：
 
