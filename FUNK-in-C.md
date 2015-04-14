@@ -1,3 +1,114 @@
+# 简介
+
+FUNK函数，或FUNK对象，是一个有态函数对象，运行于合作式多任务场景；
+
+FUNK函数返回时返回Exit或者Yield两种状态，与常见的MCU编程模式相同；
+
+FUNK库提供了6个C Macro封装复杂代码；其中三个：
+
+1. VAR_BEGIN
+2. VAR_END
+3. INIT_BEGIN
+
+用于写在FUNK函数的代码部分，分割代码流程；另外3个：
+
+1. YIELD
+2. EXIT
+3. CALL_FUNK
+
+用于简化Yield, Exit, 和在父FUNK函数内调用其他子FUNK函数；
+
+FUNK仅提供了一个结构体定义，`Continuation`，任何FUNK函数用于保存状态的数据结构体都必须在第一成员变量位置内嵌该结构体，相当于OO的继承概念；但书写代码时不需要显式书写这些代码，只需要使用上述的宏定义即可；
+
+# 版本
+
+代码版本 0.05
+语言: C语言
+编译器：仅支持GCC
+
+# FUNK函数的接口形式：
+
+FUNK函数没有统一的type意义上的函数原型约定；但有统一的形式要求：
+
+```C
+Continuation* func_name(Continuation* co,...)
+```
+
+形式约定：
+
+0. func_name是FUNK函数的名称；
+1. 返回类型必须为Continuation结构体指针；
+2. 第一个参数必须为Continuation结构体指针，名字必须为co；
+
+# FUNK函数实现的代码块
+
+FUNK函数只有上述一个调用接口，不需要在外部定义struct结构体；上述FUNK宏定义会自动在函数内创建一个外部不可见的结构体类型，且自动处理结构体创建、销毁的过程；开发者无须再写这部分代码；
+
+开发者需要按照FUNK约定的函数行为书写代码，推荐使用上述宏定义；
+
+```C
+Continuation* func_name(Continuation* co,...)
+{
+  // 这里可以声明栈上的变量，栈上的变量在每次Yield时都会销毁，所以
+  // 要确定这些变量确实是可以这样使用的；
+  VAR_BEGIN
+  // 这里用于声明需要在Yield之后持久保存的变量
+  VAR_END
+  // 这里书写第一次调用时的代码；
+  if (!this) {
+    // 这里必须检查this指针，this指针为空意味着该函数的func结构体内存分配失败；
+    // 此处代码必须调用EXIT返回，FUNK不提供同意的报告内存分配错误的机制，
+    // 开发者自己通过参数传递的自己选择的内存错误返回值
+    EXIT; 
+  }
+  // 这里的代码仅仅在第一次进入后运行
+  INIT_END
+  // 这里是每次都会运行的代码
+  ...
+  ...
+  ...
+}
+```
+
+
+
+功能约定：
+
+1. 第一次调用；如果co为NULL；则FUNK函数应该malloc一个函数需要使用的结构体；且在函数完成时销毁；（由宏自动完成）
+2. 在任何时候如果co不为NULL；它都是FUNK函数的结构体指针，调用者负责保证这一点；FUNK函数需自己cast指针类型使用；（由宏自动完成）
+4. FUNK函数返回自己的结构体指针，表示函数尚未完成，需要继续调用；
+5. FUNK函数返回NULL，表示函数完成，成功或者失败，包括首次调用可能的内存分配失败；失败原因和返回值由FUNK函数自己在参数列表中实现，FUNK函数框架不提供该定义；
+
+# FUNK函数的形式
+3. FUNK函数体内部使用了this变量名，是FUNK函数结构体指针；不可以有其他同名变量；
+FUNK函数没有
+```C
+Continuation* add(Continuation* co, int a, int b, int * ret)
+{
+  VAR_BEGIN
+  struct timespec start;
+  struct timespec now;
+  VAR_END
+
+  if (!this) { *ret = 1; EXIT; }
+  clock_gettime(CLOCK_REALTIME_COARSE,
+      &this->start);
+
+  INIT_END
+
+  clock_gettime(CLOCK_REALTIME,
+      &this->now);
+  if ((this->now.tv_sec -
+      this->start.tv_sec) > 1) {
+    *ret = a + b;
+    EXIT;   }
+
+  YIELD;
+}
+```
+
+
+
 ### Continuation结构
 
 Continuation结构必须在每个FUNK函数结构体中内嵌且位于第一个成员位置；相当于所有FUNK函数的“基类”。
@@ -29,24 +140,7 @@ typedef struct
 } add_data;
 ```
 
-### FUNK函数形式：
 
-```C
-Continuation* func_name(Continuation* co,...)
-```
-
-0. func_name是FUNK函数的名称；
-1. 返回类型必须为Continuation结构体指针；
-2. 第一个参数必须为Continuation结构体指针；
-3. FUNK函数体内部使用了this变量名，是FUNK函数结构体指针；不可以有其他同名变量；
-
-功能约定：
-
-1. 第一次调用；如果co为NULL；则FUNK函数应该malloc一个函数需要使用的结构体；且在函数完成时销毁；
-2. 第一次调用，如果co不为NULL；则FUNK函数在完成时不得销毁该结构体；它有可能分配在栈上或者是静态分配的；
-3. 在任何时候如果co不为NULL；它都是FUNK函数的结构体指针，调用者负责保证这一点；FUNK函数需自己cast指针类型使用；
-4. FUNK函数返回自己的结构体指针，表示函数尚未完成，需要继续调用；
-5. FUNK函数返回NULL，表示函数完成，成功或者失败，包括首次调用可能的内存分配失败；失败原因和返回值由FUNK函数自己在参数列表中实现，FUNK函数框架不提供该定义；
 
 ### 第一个例子
 
