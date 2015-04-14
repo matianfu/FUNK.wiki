@@ -1,6 +1,6 @@
 # 简介
 
-FUNK函数，或FUNK对象，是一个有态函数，运行于合作式多任务场景；
+FUNK函数，或FUNK对象，是一个有态函数，运行于合作式多任务场景（MCU上常见的While Loop组合状态机）；
 
 FUNK函数返回时返回Exit或者Yield两种状态；
 
@@ -18,7 +18,7 @@ Apache License
 
 # 版本
 
-代码版本 0.06
+代码版本 0.07
 语言: C语言
 编译器：仅支持GCC
 
@@ -119,31 +119,36 @@ sum函数，这个函数是计算3个整数的和；
 为了书写简介，FUNK函数设计不保存全部参数列表里的变量；这意味着对FUNK函数而言，参数可能是volatile的；但是FUNK函数不需要主动处理这个问题；由调用者来保证，如果它确实理解子程序的逻辑，它也可以故意修改参数；FUNK对此不做约定；
 
 ```C
-Continuation * sum(Continuation * co, 
-  int a, int b, int c, int * ret)
+Continuation * sum(Continuation * co,
+    int a, int b, int c, int * ret)
 {
   VAR_BEGIN
   int sum;
+  Continuation* sub;
   VAR_END
 
   if (!this) { *ret = -1; EXIT(); }
+  this->sub = 0;
 
-  while(CALL_FUNK(add, a, b, &this->sum)) YIELD();
+  while(CALL_FUNK(this->sub, add, a, b, &this->sum)) YIELD();
   if (this->sum == -1) { // mem fail
     *ret = -1;
     EXIT();
   }
 
-  while(CALL_FUNK(add, this->sum, c, ret)) YIELD();
+  while(CALL_FUNK(this->sub, add, this->sum, c, ret)) YIELD();
   EXIT();
 }
 ```
 
-这个例子主要展示另一个宏CALL_FUNK()的用法，这是一个很简单的宏展开，原型是：
+这个例子主要展示另一个宏CALL_FUNK()的用法，这是一个很简单的宏展开，定义是：
 
 ```C
-#define CALL_FUNK(name,...)
+#define CALL_FUNK(co, name,...)         \
+    (co = name(co, __VA_ARGS__))        \
 ```
+
+co是一个Continuation指针，首次调用时必须为0，调用结束后也会被sub-FUNK赋值为0；
 
 name是被调用的FUNK函数名称，后面是参数列表；从函数角度理解，这个宏的返回如果是NULL，意味着被调函数结束，可能功能已经完成，也可能初始化错误，包括内存分配错误；
 
@@ -229,11 +234,15 @@ FUNK应该提供更多的机制性和框架性的约定吗？有可能，而且�
 
 FUNK没有约定错误返回机制，没有强制首次保存变量禁止变量改动，目前还也没有考虑做一个全局的Scheduler，因为Coroutine本来就是协作式多任务，由FUNK代码自己决定占用多久CPU资源而不是让Scheduler来决定；你如果需要什么样的逻辑，你可以自己写，用或者不用FUNK形式都不是问题；
 
-FUNK需要在全局提供全部FUNK的管理吗？为了Debug，可能会添加这个功能；但是为了应用，我现在还没想好；调用sub-FUNK的句柄现在放在Continuation结构中，这意味着任何时候，FUNK调用构成一个栈关系，在顶层看如果有多个并发的任务都在使用FUNK，那就构成了多个Thread，FUNK句柄之间构成了链表；
+FUNK需要在全局提供全部FUNK的管理吗？为了Debug，可能会添加这个功能；但是为了应用，我现在还没想好；
 
-但是一个FUNK可能需要维护多个FUNK句柄，就像前面说的，初始化之后握着句柄根据逻辑选择性调用；那么，这个sub FUNK句柄该放在自己的句柄内，还是放在自己的数据结构中，目前我还没想好；未来有两种可能，一个FUNK句柄（Continuation结构）中维护多个sub FUNK句柄，或者一个都不维护；前者的好处是全局可以获得所有FUNK tree；后者则把决定权完全交给FUNK自己；目前还没找到一个真正重要的理由需要采用前者的方式；眼前暂时这样；代码实践会告诉我们那种设计是更好的；
+调用sub-FUNK的句柄在0.06版中放在Continuation结构中，这意味着任何时候，FUNK调用构成一个栈，在顶层看如果有多个并发的任务都在使用FUNK，那就构成了多个Thread，FUNK句柄之间构成了链表；
 
-FUNK还提供了另外一个想起来更加有趣的事情，既然FUNK有句柄，它不就可以传递了吗？是的，有这种可能；但还是那句话，你想解决什么问题呢？有什么问题用这种方式解决起来更好吗？
+但是在0.07版更新后，这个sub-FUNK句柄放在了FUNK自己的结构体内；考虑到一个FUNK可能同时需要维护多个FUNK句柄，就像前面说的，初始化之后握着句柄根据逻辑选择性调用；
+
+在全局为所有FUNK句柄建立关系、FUNK对象树可能会有好处，但目前还不够具体；所以索性把决定权完全交给FUNK自己；实际的代码实践会告诉我们是否需要如此；
+
+FUNK还提供了另外一个想起来更加有趣的事情，既然FUNK有句柄，它不就可以传递了吗？是的，有这种可能；但我并不熟悉Javascript那样传递Function对象和支持Closure的编程范式；目前想不出这样做能解决什么问题，或者说有什么问题用这种方式解决起来更好。
 
 All in all，FUNK定义了一个问题，解决了它，目前看起来还不错；它没想成为一个Full Fledged的OS，没想把OS教科书上的各种概念都拿来实现一遍，你做得越多，限制越多，使用起来越不灵活；复杂不是美，简单有序才是；
 
@@ -269,7 +278,7 @@ FUNK一共就50行代码，一点儿也不难；你可以随意的玩儿、改�
 
 # 代码
 
-### funk.h
+### funk.h v0.07
 
 ```C
 #ifndef __FUNK_C_H_
@@ -302,9 +311,8 @@ FUNK一共就50行代码，一点儿也不难；你可以随意的玩儿、改�
     }                                   \
   } while (0)
 
-#define CALL_FUNK(name,...)             \
-    (this->co.sub =                     \
-    name(this->co.sub, __VA_ARGS__))    \
+#define CALL_FUNK(co, name,...)         \
+    (co = name(co, __VA_ARGS__))        \
 
 #define VAR_BEGIN                       \
   struct _func_data {                   \
@@ -318,13 +326,14 @@ FUNK一共就50行代码，一点儿也不难；你可以随意的玩儿、改�
 
 typedef struct Continuation {
   void* ep;                   /** entry point **/
-  struct Continuation* sub;   /** sub func **/
+
 } Continuation;
 
 #endif
+
 ```
 
-### main.c （用例）
+### main.c v0.07（用例）
 
 ```C
 /*
@@ -370,17 +379,19 @@ Continuation * sum(Continuation * co,
 {
   VAR_BEGIN
   int sum;
+  Continuation* sub;
   VAR_END
 
   if (!this) { *ret = -1; EXIT(); }
+  this->sub = 0;
 
-  while(CALL_FUNK(add, a, b, &this->sum)) YIELD();
+  while(CALL_FUNK(this->sub, add, a, b, &this->sum)) YIELD();
   if (this->sum == -1) { // mem fail
     *ret = -1;
     EXIT();
   }
 
-  while(CALL_FUNK(add, this->sum, c, ret)) YIELD();
+  while(CALL_FUNK(this->sub, add, this->sum, c, ret)) YIELD();
   EXIT();
 }
 
@@ -399,5 +410,4 @@ int main(void)
 
   return 0;
 }
-
 ```
