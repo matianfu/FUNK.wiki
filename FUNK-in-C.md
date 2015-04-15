@@ -336,7 +336,7 @@ That's all, nothing magic. No spaghetti code.
 
 它的设计目的就是要让states更local，如果支持使用static变量，不可避免的会让开发者在初始化的时候写初始化代码或者designated initialiser；
 
-另外现在的设计可以让FUNK函数对状态的封装粒度非常细，如果允许static变量，那么这意味着要层层跌跌的组装结构和初始化结构，非常麻烦，那样开发者就会拒绝写细粒度的FUNK函数；
+另外现在的设计可以让FUNK函数对状态的封装粒度非常细，如果允许static变量，那么这意味着要层层叠叠的组装结构和初始化结构，非常麻烦，那样开发者就会拒绝写细粒度的FUNK函数；
 
 这就和FUNK的设计目的相反了。
 
