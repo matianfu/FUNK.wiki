@@ -12,7 +12,7 @@ Sorry that only Chinese documentation are available.
 
 The code isn't much stable (by means that the design may be changed, not means it's very buggy and unusable). But anyway, it's just fifty lines of code. No need to fear to play with it.
 
-
+Github没有讨论区，请使用issue来发起问题讨论，谢谢。
 
 
 
