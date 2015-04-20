@@ -4,11 +4,15 @@ FUNK函数，或FUNK对象，是一个有态函数，运行于合作式多任务
 
 FUNK函数返回时返回Exit/0或者Yield/1两种状态；Exit/0表示函数执行结束；Yield/1表示FUNK函数交出CPU资源；
 
-FUNK库提供了5个C Macro封装复杂代码；其中`VAR_BEGIN`和`VAR_END`是结构性的，必须放在函数体的固定位置；
+FUNK库提供了7个C Macro封装复杂代码；其中`VAR_BEGIN`和`VAR_END`是结构性的，必须放在函数体的固定位置；
 
 `YIELD()`和`EXIT()`是没有参数的C Function-like macro，形式上使其看起来象一个函数调用，强调其行为特性；
 
 `CALL_FUNK()`宏用于在父FUNK函数中调用子FUNK函数，使其形式上看起来友好一些；
+
+`KILL_FUNK()`宏用于在父FUNK函数中取消子FUNK函数的操作，这对上层状态机的迁移是必须的；
+
+`KILL_SIGNANLED()`宏用于在FUNK内部处理父FUNK函数（或者非FUNK函数）发来的KILL信号；
 
 FUNK仅提供了一个结构体定义，`Continuation`，任何FUNK函数用于保存状态的数据结构体都必须在第一成员变量位置内嵌该结构体，相当于OO的继承概念；但书写代码时无需显式书写这些代码和了解结构体内部变量含义，只需使用上述的宏定义即可；
 
@@ -18,7 +22,7 @@ Apache License
 
 # 版本
 
-代码版本 0.07
+代码版本 0.08
 
 语言: C语言
 
@@ -67,11 +71,19 @@ Continuation* func_name(Continuation* co,...)
   // 这里用于声明需要在Yield之后持久保存的变量
   VAR_END
   // 这里书写第一次调用时的代码；
-  if (!this) {
+  if (!this || ...) {
     // 这里必须检查this指针，this指针为空意味着在VA_END宏里使用malloc
     // 分配func的数据结构体失败；开发者必须在这里调用EXIT()退出；
     // FUNK不提供统一的报告内存分配错误的机制，开发者自己约定错误返回机制；
+    // 如果还有其他原因导致当前FUNK无法继续执行，例如参数非法，也在这里处理；
     EXIT(); 
+  }
+
+  if (KILL_SIGNALLED()) {
+    // 父FUNK函数显式调用KILL_FUNK中止此FUNK操作，如果此FUNK函数有
+    // 调用子FUNK函数，这里应该调用KILL_FUNK中止子FUNK操作；
+    // 这里的代码相当于C++的析构函数
+    EXIT();
   }
   ...
   ...
@@ -83,8 +95,32 @@ Continuation* func_name(Continuation* co,...)
 
 第一个例子：
 
-`add`是一个实现加法的FUNK函数；增加了一个等待超时的特性模拟Blocking Function；
+`add`是一个实现加法的FUNK函数；增加了一个等待超时的特性模拟Blocking Function；对参数的约定是所有参数必须为0或者正整数，否则视为非法参数；内存失败或者非法参数时，通过ret参数返回-1；
 
+```C
+Continuation* add(Continuation* co,
+    int a, int b, int * ret)
+{
+  struct timespec now;
+  VAR_BEGIN
+    struct timespec start;
+  VAR_END
+
+  if (!this || a < 0 || b < 0) { *ret = -1; EXIT(); }
+  if (KILL_SIGNALLED()) EXIT();
+
+  clock_gettime(CLOCK_REALTIME, &this->start);
+  while(1)
+  {
+    clock_gettime(CLOCK_REALTIME, &now);
+    if ((now.tv_sec - this->start.tv_sec) > 1)
+      break;
+    YIELD();
+  }
+  *ret = a + b;
+  EXIT();
+}
+```
 `add`函数需要两个变量，`start`用于首次调用时保存时间；`now`用于之后的每次重新调用时获取当前系统时间；
 
 `start`必须是persistent变量，必须放在`VAR_BEGIN`和`VAR_END`宏之间声明；`now`是可以分配在栈上的临时变量，可以放在`VAR_BEGIN`之前声明；
@@ -97,56 +133,41 @@ Continuation* func_name(Continuation* co,...)
 
 写在`VAR_BEGIN`和`VAR_END`之间的变量，实际上宏展开后是结构体的声明；所以不能直接写初始化或赋值语句；这些语句应该写在`VAR_END`之后；
 
-```C
-Continuation* add(Continuation* co, 
-  int a, int b, int * ret)
-{
-  struct timespec now;
-  VAR_BEGIN
-  struct timespec start;
-  VAR_END
+VAR_END之后的两段代码，第一段用于处理内存或参数或其他初始化错误；如果出现错误必须调用`EXIT()`返回，即该FUNK初始化失败；
 
-  if (!this) { *ret = 1; EXIT(); }
-
-  clock_gettime(CLOCK_REALTIME_COARSE, &this->start);
-
-  while(1)
-  {
-    clock_gettime(CLOCK_REALTIME, &this->now);
-    if ((this->now.tv_sec - this->start.tv_sec) > 1)
-    {
-      break;
-    }
-    YIELD();
-  }
-  *ret = a + b;
-  EXIT();
-}
-```
+第二段用于处理KILL信号，这是个异步调用，类似与Unix编程中进程的signal；任何FUNK函数必须处理该信号，并释放全部资源，调用`EXIT()`销毁自己，否则会导致内存泄漏；目前没有全局的缺省方法free FUNK对象的内存（除非全部FUNK对象都在全局注册且建立父子关系）；
 
 第二个例子
 
-`sum`函数，这个函数是计算3个整数的和，通过调用前面的`add`函数两次完成；
+`sum`函数，这个函数是计算3个整数的和，通过调用前面的`add`函数两次完成；对参数的约定是所有参数必须为0或者正整数，否则视为非法参数；内存失败或者非法参数时，通过ret参数返回-1；
 
 ```C
 Continuation * sum(Continuation * co,
     int a, int b, int c, int * ret)
 {
   VAR_BEGIN
-  int sum;
-  Continuation* sub;
+    int sum;
+    Continuation* sub;
   VAR_END
 
-  if (!this) { *ret = -1; EXIT(); }
-  this->sub = 0;
+  if (!this || a < 0 || b < 0 || c < 0) { *ret = -1; EXIT(); }
+  if (KILL_SIGNALLED()) {
+    KILL_FUNC(this->sub, add, 0, 0, 0);
+    EXIT();
+  }
 
-  while(CALL_FUNK(this->sub, add, a, b, &this->sum)) YIELD();
-  if (this->sum == -1) { // mem fail
+  while (CALL_FUNK(this->sub, add, a, b, &this->sum))
+    YIELD();
+
+  if (this->sum == -1) // mem fail
+  {
     *ret = -1;
     EXIT();
   }
 
-  while(CALL_FUNK(this->sub, add, this->sum, c, ret)) YIELD();
+  while (CALL_FUNK(this->sub, add, this->sum, c, ret))
+    YIELD();
+
   EXIT();
 }
 ```
@@ -165,27 +186,30 @@ Continuation * sum(Continuation * co,
 
 `name`是被调用的FUNK函数名称，后面是参数列表；从函数角度理解，这个宏的返回如果是NULL，意味着被调FUNK函数结束，可能功能已经完成，也可能初始化错误，包括内存分配错误；
 
+这个宏定义非常简单，因此手写代码不用宏也是可以的；但是推荐使用宏，因为这个宏的估值非零表示FUNK YIELD，估值为零表示FUNK EXIT；这个约定在未来版本中是不会变更的，但是具体表达式形式有可能发生变化；
+
 第三个例子：
 
 这个例子展示一下在`main`函数里直接调用一个FUNK函数的方法；调用者需要创建一个`Continuation*`类型指针并初始化为0；然后就可以使用这个指针同时作为参数和返回值反复调用FUNK函数；最终函数完成时会返回0值；内存分配和销毁都在FUNK内部完成，调用函数不需要做任何处理；
 
 ```C
-int main(void)
-{
   int ret;
-  setbuf(stdout, NULL);
+  Continuation* co;
 
-  Continuation* co = 0;
-  while ((co = sum(co, 1, 2, 4, &ret)))
+  /* case 1: call sum FUNK
+   * notice that you can put other jobs in while-loop
+   * this is important pattern for polling event
+   */
+  ret = 0;
+  co = 0; // be sure to null the pointer before using it.
+  while (CALL_FUNK(co, sum, 1, 2, 4, &ret))
   {
     sleep(1);
     printf("wake up\n");
   }
   printf("sum 1, 2, 4 is %d\n", ret);
-
-  return 0;
-}
 ```
+
 # 结构体与宏说明
 
 **`struct Continuation`**
@@ -215,20 +239,58 @@ typedef struct Continuation {
 `VAR_END`结束了内嵌结构体的声明同时定义了一个this指针，把传入函数的co指针强制转成函数结构体指针；
 
 ```C
-#define VAR_END                         \
-  }* this = (struct _func_data *) co;   \
-  if (this) goto *this->co.ep;          \
-  if ((this = malloc(sizeof(*this))))   \
-    memset(this, 0, sizeof(*this));
+#define VAR_END                             \
+  }* this = (struct _func_data *) co;       \
+  if (this)                                 \
+  {                                         \
+    if ((uintptr_t) (this->co.ep) > FUNK_RESUMED) \
+      goto *this->co.ep;                    \
+  }                                         \
+  else if ((this = malloc(sizeof(*this))))  \
+  {                                         \
+    memset(this, 0, sizeof(*this));         \
+    this->co.ep = (void*) FUNK_ALLOCED;     \
+  }
 ```
 
 `goto`跳转语句将流程跳转到`co`成员的`ep`地址，该地址是由上一次`YIELD()`执行return时记录的；
 
-第一次调用该函数，`this`指针为空，则代码为函数结构体分配一段内存并把内部成员全部置0，包括内嵌的`Continuation`结构体的`ep`成员；
-
-在这段代码执行后，如果没有`goto`跳出，则是第一次运行；
+第一次调用该函数，`this`指针为空，则代码为函数结构体分配一段内存并把内部成员全部置0，然后把内嵌的`Continuation`结构体的`ep`成员的值置为FUNK_ALLOCED；这个值只在内部使用，用户开发者不应该在FUNK代码中直接引用该值；
 
 在这段代码后面开发者自己书写的代码必须处理`this`指针为空的情况，即内存分配失败，且必须调用`EXIT()`结束FUNK函数；
+
+如果非第一次运行；且EP保存地址为YIELD产生的合法值，则跳转到YIELD处继续运行；
+
+如果EP值是保留值（见下述），则表示有异步调用发生；在当前版本中仅支持KILL_SIGNAL，开发者必须书写相应的Handler代码；
+
+**`CALL_FUNK()`**
+
+前面说过了，不赘述。
+
+**`KILL_FUNK()`**
+
+```C
+#define KILL_FUNC(co, name,...)             \
+    do { if (co) {                          \
+      co->ep = FUNK_SIG_KILL;               \
+      co = name(co, __VA_ARGS__);           \
+    }} while(0)
+```
+
+0.08版加入的重要特性；
+
+KILL_FUNC向被调的FUNK发出KILL信号，要求该FUNK立刻中止执行；KILL_FUNC接受NULL参数，如果FUNK句柄为空则不做任何操作；
+
+
+**`KILL_SIGNALLED()`**
+
+```C
+#define KILL_SIGNALLED()                    \
+  (this->co.ep == (void*)FUNK_SIG_KILL)
+```
+
+`KILL_SIGNALLED()`用于当前FUNK接受来自上层的KILL信号，任何FUNK函数必须实现该Handler并停止当前操作，销毁自己；该操作为异步操作，当前函数的代码不应假设参数列表中除了句柄之外的参数有效，包括返回值；
+
 
 **`EXIT()`**
 
@@ -268,7 +330,7 @@ typedef struct Continuation {
 
 来考虑一下`ep`的状态变化；
 
-首次函数调用，`goto`语句不生效；`malloc`之后，`VAR_END`宏保证它的初值为0；
+首次函数调用，`goto`语句不生效；`malloc`之后，`VAR_END`宏保证它的初值为`FUNK_ALLOCED`；该值在函数`Yield()`时会被改写；
 
 如果执行到`EXIT()`，整个结构体被`free`，`ep`的值不重要；
 
@@ -278,15 +340,30 @@ typedef struct Continuation {
 
 运行过程中`ep`值的变化过程如下：
 
-1. 首次进入，创建结构体之后，值为0；
-2. 第一次`YIELD()`之前均为0，之后为执行地址；
-3. 再次进入，`goto`到`YIELD()`之前，为有效的目标地址；之后就被清零；直到下一次`YIELD()`；
+1. 首次进入，创建结构体之后，值为FUNK_ALLOCED；
+2. 第一次`YIELD()`之前均为FUNK_ALLOCED，之后为执行地址；
+3. 再次进入，`goto`到`YIELD()`之前，为有效的目标地址；之后就被改写为FUNK_RESUMED；直到下一次`YIELD()`；
 
-所以只要代码正确，`ep`的值在函数执行时都是0；只有`YIELD()`之后被设置；理解这一点对debug有帮助；
+所以只要代码正确，`ep`的值在函数执行时都是FUNK_ALLOCED或者FUNK_RESUMED；只有`YIELD()`之后被设置；理解这一点对debug有帮助；
 
-**`CALL_FUNK`**
+## SIGNAL
 
-前面说过了，不赘述。
+0.08版加入了取消FUNK函数的操作；
+
+它是一个必须实现的功能；适用的场景是：上层状态机决定状态迁移，当前的FUNK状态机需要销毁，销毁从顶层开始执行KILL_FUNC动作，向下一层发送KILL signal，每一层FUNK，如果有当前执行的sub-FUNK，都应在Handler中调用KILL_FUNK，这样就实现了组合状态机（或者说FUNK stack）的销毁过程；
+
+FUNK实现该功能的方法是使用了特殊的EP值表示SIGNAL；0.08版本唯一提供的SIGNAL是KILL，值为0；但开发者不应该直接访问该值；
+
+0.08版本代码中定义的全部保留EP值如下：
+
+```C
+#define FUNK_SIG_KILL                       0
+#define FUNK_SIG_STOP                       1 // not used yet
+
+#define FUNK_ALLOCED                        2
+#define FUNK_STOPPED                        3 // not used yet
+#define FUNK_RESUMED                        4
+```
 
 That's all, nothing magic. No spaghetti code.
 
@@ -394,7 +471,7 @@ NO.
 
 我只能说上面提到的设计决策，基本确定了；
 
-FUNK一共就50行代码，一点儿也不难；你可以随意的玩儿、改动和尝试；也许你能写出我完全没有想到的可能性；Everything is possible，这是编程的艺术之美。
+FUNK一共就100行代码，一点儿也不难；你可以随意的玩儿、改动和尝试；也许你能写出我完全没有想到的可能性；Everything is possible，这是编程的艺术之美。
 
 ---
 
@@ -404,62 +481,107 @@ FUNK一共就50行代码，一点儿也不难；你可以随意的玩儿、改�
 
 # 代码
 
-### funk.h v0.07
+### funk.h v0.08
 
 ```C
-#ifndef __FUNK_C_H_
-#define __FUNK_C_H_
+#ifndef FUNK_C_H
+#define FUNK_C_H
 
+#include <stdint.h>
 #include <string.h>
 
-#define CONCAT01(a, b)        a##b
-#define CONCAT02(a, b)        CONCAT01(a, b)
+/** in dynamic mode
+ *
+ *  FUNK don't yield right after malloc.
+ *  FUNK is destroyed after exit
+ *
+ *  FUNK ep:
+ *  1. 0 is used for destroy (caller set this value)
+ *  2. alloced is set after malloc but won't yield at this state
+ *  3. resumed is set after yield resumed but won't yield at this state
+ *  4. other values are valid entry point values;
+ *
+ */
 
-#define EXIT()                          \
-  do {                                  \
-    if (this) free(this);               \
-    return 0;                           \
-  } while(0)
+#define CONCAT01(a, b)                      a##b
+#define CONCAT02(a, b)                      CONCAT01(a, b)
 
-#define YIELD()                         \
-  CONCAT02(ENTRY, __LINE__):            \
-  do {                                  \
-    if (this->co.ep ==                  \
-        && CONCAT02(ENTRY, __LINE__))   \
-    {                                   \
-      this->co.ep = 0;                  \
-    }                                   \
-    else                                \
-    {                                   \
-      this->co.ep =                     \
-        && CONCAT02(ENTRY, __LINE__);   \
-      return (Continuation*)this;       \
-    }                                   \
+/* externally set */
+#define FUNK_SIG_KILL                       0
+#define FUNK_SIG_STOP                       1 // not used yet
+
+#define FUNK_ALLOCED                        2
+#define FUNK_STOPPED                        3 // not used yet
+#define FUNK_RESUMED                        4
+
+#define KILL_SIGNALLED()                    (this->co.ep == (void*)FUNK_SIG_KILL)
+
+#define EXIT()                              \
+  do                                        \
+  {                                         \
+    if (this) free(this);                   \
+    return 0;                               \
   } while (0)
 
-#define CALL_FUNK(co, name,...)         \
-    (co = name(co, __VA_ARGS__))        \
+#define YIELD()                             \
+  CONCAT02(ENTRY, __LINE__):                \
+  do {                                      \
+    if (this->co.ep ==                      \
+        && CONCAT02(ENTRY, __LINE__))       \
+    {                                       \
+      this->co.ep =                         \
+        (void*)(FUNK_RESUMED);              \
+    }                                       \
+    else                                    \
+    {                                       \
+      this->co.ep =                         \
+        && CONCAT02(ENTRY, __LINE__);       \
+      return (Continuation*)this;           \
+    }                                       \
+  } while (0)
 
-#define VAR_BEGIN                       \
-  struct _func_data {                   \
+#define CALL_FUNK(co, name,...)             \
+    (co = name(co, __VA_ARGS__))
+
+#define KILL_FUNC(co, name,...)             \
+    do { if (co) {                          \
+      co->ep = FUNK_SIG_KILL;               \
+      co = name(co, __VA_ARGS__);           \
+    }} while(0)
+
+#define VAR_BEGIN                           \
+  struct _func_data {                       \
     Continuation co;
 
-#define VAR_END                         \
-  }* this = (struct _func_data *) co;   \
-  if (this) goto *this->co.ep;          \
-  if ((this = malloc(sizeof(*this))))   \
-    memset(this, 0, sizeof(*this));
+/*
+ * After VAR_END code, there are 3 possibilities:
+ *
+ * 1. this is set, ep is SIGNAL.
+ * 2. this is set, ep is FUNK_ALLOCED, first time malloc succeed
+ * 3. this is not set, first time mem alloc fail
+ */
+#define VAR_END                             \
+  }* this = (struct _func_data *) co;       \
+  if (this)                                 \
+  {                                         \
+    if ((uintptr_t) (this->co.ep) > FUNK_RESUMED) \
+      goto *this->co.ep;                    \
+  }                                         \
+  else if ((this = malloc(sizeof(*this))))  \
+  {                                         \
+    memset(this, 0, sizeof(*this));         \
+    this->co.ep = (void*) FUNK_ALLOCED;     \
+  }
 
 typedef struct Continuation {
   void* ep;                   /** entry point **/
-
 } Continuation;
 
 #endif
 
 ```
 
-### main.c v0.07（用例）
+### main.c v0.08（用例）
 
 ```C
 /*
@@ -474,66 +596,119 @@ typedef struct Continuation {
 #include <time.h>
 #include "funk.h"
 
+/*
+ * This function simulate adding two positive numbers
+ * and wait for 1 second before returning result.
+ *
+ * The code deals with memory failure and invalid arguments.
+ * The code responds to KILL signal.
+ * The code calls YIELD but does not call sub-FUNK
+ */
 Continuation* add(Continuation* co,
     int a, int b, int * ret)
 {
   struct timespec now;
   VAR_BEGIN
-  struct timespec start;
+    struct timespec start;
   VAR_END
 
-  if (!this) { *ret = 1; EXIT(); }
+  if (!this || a < 0 || b < 0) { *ret = -1; EXIT(); }
+  if (KILL_SIGNALLED()) EXIT();
 
-  clock_gettime(CLOCK_REALTIME_COARSE, &this->start);
-
+  clock_gettime(CLOCK_REALTIME, &this->start);
   while(1)
   {
     clock_gettime(CLOCK_REALTIME, &now);
     if ((now.tv_sec - this->start.tv_sec) > 1)
-    {
       break;
-    }
     YIELD();
   }
-
   *ret = a + b;
   EXIT();
 }
 
+/*
+ * This function simulate summing up three positive numbers
+ * using add function.
+ *
+ * The code deals with memory failure and invalid arguments.
+ * The code responds to KILL signal and kill sub-FUNK accordingly.
+ * The code calls sub-FUNK and YIELD.
+ */
 Continuation * sum(Continuation * co,
     int a, int b, int c, int * ret)
 {
   VAR_BEGIN
-  int sum;
-  Continuation* sub;
+    int sum;
+    Continuation* sub;
   VAR_END
 
-  if (!this) { *ret = -1; EXIT(); }
-  this->sub = 0;
+  if (!this || a < 0 || b < 0 || c < 0) { *ret = -1; EXIT(); }
+  if (KILL_SIGNALLED()) {
+    KILL_FUNC(this->sub, add, 0, 0, 0);
+    EXIT();
+  }
 
-  while(CALL_FUNK(this->sub, add, a, b, &this->sum)) YIELD();
-  if (this->sum == -1) { // mem fail
+  while (CALL_FUNK(this->sub, add, a, b, &this->sum))
+    YIELD();
+
+  if (this->sum == -1) // mem fail
+  {
     *ret = -1;
     EXIT();
   }
 
-  while(CALL_FUNK(this->sub, add, this->sum, c, ret)) YIELD();
+  while (CALL_FUNK(this->sub, add, this->sum, c, ret))
+    YIELD();
+
   EXIT();
 }
 
 int main(void)
 {
   int ret;
+  int counter;
+  Continuation* co;
+
   setbuf(stdout, NULL);
 
-  Continuation* co = 0;
-  while ((co = sum(co, 1, 2, 4, &ret)))
+
+  /* case 1: call sum FUNK
+   * notice that you can put other jobs in while-loop
+   * this is important pattern for polling event
+   */
+  ret = 0;
+  co = 0; // be sure to null the pointer before using it.
+  while (CALL_FUNK(co, sum, 1, 2, 4, &ret))
   {
     sleep(1);
     printf("wake up\n");
   }
   printf("sum 1, 2, 4 is %d\n", ret);
 
+  /* case 2: call sum FUNK
+   * this time we cancel the job after sleep twice
+   * this is also EXTREMELY important when high level
+   * state machine transit to new state, and you need
+   * to destroy the current one.
+   */
+  ret = 0;
+  co = 0;
+  while (CALL_FUNK(co, sum, 1, 2, 4, &ret))
+  {
+    sleep(1);
+    printf("wake up\n");
+    counter++;
+    if (counter > 1)
+    {
+      KILL_FUNC(co, sum, 0, 0, 0, 0);
+      printf("funk cancelled");
+      break;
+    }
+  }
+  printf("sum 3, 5, 7 is %d\n", ret);
+
   return 0;
 }
+
 ```
