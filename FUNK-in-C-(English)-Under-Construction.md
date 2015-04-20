@@ -39,26 +39,33 @@ FUNK packs so many features and functionalities in just 7 easy-to-use macro defi
 Look at the first code sample:
 
 ```C
-Continuation* add(Continuation* co,
-    int a, int b, int * ret)
+Continuation * sum(Continuation * co,
+    int a, int b, int c, int * ret)
 {
-  struct timespec now;
   VAR_BEGIN
-    struct timespec start;
+    int sum;
+    Continuation* sub;
   VAR_END
 
-  if (!this || a < 0 || b < 0) { *ret = -1; EXIT(); }
-  if (KILL_SIGNALLED()) EXIT();
-
-  clock_gettime(CLOCK_REALTIME, &this->start);
-  while(1)
-  {
-    clock_gettime(CLOCK_REALTIME, &now);
-    if ((now.tv_sec - this->start.tv_sec) > 1)
-      break;
-    YIELD();
+  if (!this || a < 0 || b < 0 || c < 0)
+  { *ret = -1; EXIT(); }
+  if (KILL_SIGNALLED()) {
+    KILL_FUNC(this->sub, add, 0, 0, 0);
+    EXIT();
   }
-  *ret = a + b;
+
+  while (CALL_FUNK(this->sub, add, a, b, &this->sum))
+    YIELD();
+
+  if (this->sum == -1) // mem fail
+  {
+    *ret = -1;
+    EXIT();
+  }
+
+  while (CALL_FUNK(this->sub, add, this->sum, c, ret))
+    YIELD();
+
   EXIT();
 }
 ```
