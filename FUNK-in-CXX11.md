@@ -1,6 +1,8 @@
 FUNK can be implemented in C++11 lambda/closure.
 
-This is the experimental code.
+It doesn't look much cleaner than that of C Macro version, but it eliminates the `this->` for persistent variables.
+
+The following code compiles and works as expected on STM32, using GNU ARM Toolchain, GCC version 4.9.
 
 ```C
 #include <iostream>
